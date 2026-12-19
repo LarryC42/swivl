@@ -82,6 +82,8 @@ pub struct SwivlApp {
     query: String,
     launch_error: Option<String>,
     selected_idx: usize,
+    saved_available_idx: usize,
+    saved_running_idx: usize,
     scroll_to_selected: bool,
     config: UserConfig,
     available: Vec<AppEntry>,
@@ -126,6 +128,8 @@ impl SwivlApp {
             query: String::new(),
             launch_error: None,
             selected_idx: 0,
+            saved_available_idx: 0,
+            saved_running_idx: 0,
             scroll_to_selected: false,
             config,
             available: cached_available,
@@ -390,6 +394,11 @@ impl SwivlApp {
     fn switch_view(&mut self, view: ActiveView) {
         self.launch_error = None;
         if self.view != view {
+            match self.view {
+                ActiveView::Available => self.saved_available_idx = self.selected_idx,
+                ActiveView::Running => self.saved_running_idx = self.selected_idx,
+                _ => {}
+            }
             self.deck_apps.deal();
             self.deck_windows.deal();
         }
@@ -397,7 +406,17 @@ impl SwivlApp {
         if view == ActiveView::Running {
             self.refresh_running();
         }
-        self.selected_idx = 0;
+        let len = match view {
+            ActiveView::Available => self.filtered_available.len(),
+            ActiveView::Running => self.filtered_running.len(),
+            _ => 0,
+        };
+        let saved = match view {
+            ActiveView::Available => self.saved_available_idx,
+            ActiveView::Running => self.saved_running_idx,
+            _ => 0,
+        };
+        self.selected_idx = if len == 0 { 0 } else { saved.min(len - 1) };
         self.scroll_to_selected = true;
     }
 
