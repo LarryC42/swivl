@@ -1706,6 +1706,16 @@ impl SwivlApp {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("Refresh Scan Now").clicked() {
+                        self.available.retain(|e| match e.source.as_str() {
+                            "Taskbar" => self.config.scan_sources.taskbar,
+                            "Pinned Start Menu" => self.config.scan_sources.pinned_start,
+                            "Desktop" | "Public Desktop" => self.config.scan_sources.desktop,
+                            "Start Menu" => self.config.scan_sources.start_menu,
+                            "Win+X" | "Control Panel" => self.config.scan_sources.winx_cpl,
+                            "PATH" => self.config.scan_sources.path,
+                            _ => true,
+                        });
+                        self.refilter();
                         if self.index_rx.is_none() {
                             self.index_rx = Some(start_index(&self.config));
                         }
