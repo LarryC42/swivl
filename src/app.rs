@@ -106,6 +106,7 @@ pub struct SwivlApp {
     matcher: SkimMatcherV2,
     alias_editor: Option<(String, String)>,  // (app_id, input)
     rename_editor: Option<(String, String)>, // (exe_or_hwnd_key, input)
+    item_editor: Option<(String, String, String, String)>, // (id, name, desc, args)
     deck_apps: FocusList,
     deck_windows: FocusList,
     deck_height: f32,
@@ -156,6 +157,7 @@ impl SwivlApp {
             matcher: SkimMatcherV2::default(),
             alias_editor: None,
             rename_editor: None,
+            item_editor: None,
             deck_apps: FocusList::default(),
             deck_windows: FocusList::default(),
             deck_height: 480.,
@@ -467,7 +469,10 @@ impl SwivlApp {
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::M)) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
-        if self.alias_editor.is_some() || self.rename_editor.is_some() {
+        if self.alias_editor.is_some()
+            || self.rename_editor.is_some()
+            || self.item_editor.is_some()
+        {
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::F1)) {
@@ -604,6 +609,18 @@ impl SwivlApp {
             {
                 self.resolve_suggestions(true);
                 return;
+            }
+            if self.view == ActiveView::Available && ctx.input(|i| i.key_pressed(Key::F2)) {
+                if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
+                    if let Some(item) = self.available.get(idx) {
+                        self.item_editor = Some((
+                            item.id.clone(),
+                            item.name.clone(),
+                            item.description.clone(),
+                            item.args.clone().unwrap_or_default(),
+                        ));
+                    }
+                }
             }
             if ctx.input(|i| i.key_pressed(Key::Enter))
                 && self.alias_editor.is_none()
@@ -792,27 +809,50 @@ impl eframe::App for SwivlApp {
             self.accept_snapshot(snapshot);
         }
         if let Some(rx) = &self.index_rx {
-            if let Ok(mut items) = rx.try_recv() {
-                for item in &mut items {
-                    if let Some(u) = self.config.usage.get(&item.id) {
-                        item.use_count = u.count;
-                        item.last_used = u.last_used;
+            if let Ok(scanned) = rx.try_recv() {
+                // Prune existing entries whose target no longer exists on disk
+                self.available.retain(|e| {
+                    e.id.starts_with("winx:")
+                        || e.id.starts_with("cpl:")
+                        || e.path.to_string_lossy().starts_with("ms-settings:")
+                        || e.path.exists()
+                });
+                let mut existing_ids: std::collections::HashSet<String> =
+                    self.available.iter().map(|e| e.id.clone()).collect();
+                for mut item in scanned {
+                    if existing_ids.insert(item.id.clone()) {
+                        if let Some(u) = self.config.usage.get(&item.id) {
+                            item.use_count = u.count;
+                            item.last_used = u.last_used;
+                        }
+                        if let Some(ov) = self.config.item_overrides.get(&item.id) {
+                            if let Some(n) = &ov.name {
+                                item.name = n.clone();
+                            }
+                            if let Some(d) = &ov.description {
+                                item.description = d.clone();
+                            }
+                            if let Some(a) = &ov.args {
+                                item.args = if a.is_empty() { None } else { Some(a.clone()) };
+                            }
+                        }
+                        item.aliases = self
+                            .config
+                            .aliases
+                            .get(&item.id)
+                            .cloned()
+                            .unwrap_or_default();
+                        item.pinned = self.config.pinned.contains(&item.id);
+                        self.available.push(item);
                     }
-                    item.aliases = self
-                        .config
-                        .aliases
-                        .get(&item.id)
-                        .cloned()
-                        .unwrap_or_default();
-                    item.pinned = self.config.pinned.contains(&item.id);
                 }
-                sort_available_entries(&mut items);
+                sort_available_entries(&mut self.available);
+                save_index_cache(&self.available);
                 // Keep the user's place when the fresh index replaces the cached one.
                 let keep = (self.view == ActiveView::Available)
                     .then(|| self.filtered_available.get(self.selected_idx))
                     .flatten()
                     .map(|&i| self.available[i].id.clone());
-                self.available = items;
                 self.index_rx = None;
                 let (row, scroll) = (self.selected_idx, self.scroll_to_selected);
                 self.refilter();
@@ -1582,6 +1622,55 @@ impl SwivlApp {
     }
 
     fn show_editors(&mut self, ctx: &egui::Context) {
+        if let Some((id, mut name, mut desc, mut args)) = self.item_editor.take() {
+            let mut keep = true;
+            egui::Window::new("Edit Item (F2)")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_min_width(360.0);
+                    ui.label("Title:");
+                    ui.text_edit_singleline(&mut name);
+                    ui.add_space(4.0);
+                    ui.label("Description:");
+                    ui.text_edit_singleline(&mut desc);
+                    ui.add_space(4.0);
+                    ui.label("Parameters (args):");
+                    ui.text_edit_singleline(&mut args);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Save").clicked() {
+                            let ov = crate::model::ItemOverride {
+                                name: (!name.trim().is_empty()).then(|| name.trim().to_string()),
+                                description: Some(desc.trim().to_string()),
+                                args: Some(args.trim().to_string()),
+                            };
+                            self.config.item_overrides.insert(id.clone(), ov);
+                            for item in &mut self.available {
+                                if item.id == id {
+                                    if !name.trim().is_empty() {
+                                        item.name = name.trim().to_string();
+                                    }
+                                    item.description = desc.trim().to_string();
+                                    item.args = (!args.trim().is_empty())
+                                        .then(|| args.trim().to_string());
+                                }
+                            }
+                            save_config(&self.config);
+                            save_index_cache(&self.available);
+                            self.refilter();
+                            keep = false;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
+                });
+            if keep {
+                self.item_editor = Some((id, name, desc, args));
+            }
+        }
         if let Some((id, mut text)) = self.alias_editor.take() {
             let name = self
                 .available

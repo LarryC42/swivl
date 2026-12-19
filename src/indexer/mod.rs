@@ -149,12 +149,11 @@ pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<Ap
         )
     };
 
+    let canon_path = std::fs::canonicalize(&resolved_path).unwrap_or_else(|_| resolved_path.clone());
+    let canon_str = canon_path.to_string_lossy();
+    let canon_clean = canon_str.strip_prefix("\\\\?\\").unwrap_or(&canon_str);
     let norm_args = args.as_deref().unwrap_or("").trim().to_ascii_lowercase();
-    let id = format!(
-        "{}|{}",
-        resolved_path.to_string_lossy().to_lowercase(),
-        norm_args
-    );
+    let id = format!("{}|{}", canon_clean.to_lowercase(), norm_args);
     let name = path
         .file_stem()
         .and_then(|s| s.to_str())

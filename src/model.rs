@@ -126,6 +126,13 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ItemOverride {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub args: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserConfig {
     pub aliases: HashMap<String, Vec<String>>,
     pub pinned: Vec<String>,
@@ -138,6 +145,8 @@ pub struct UserConfig {
     pub custom_items: Vec<PathBuf>,
     #[serde(default = "default_true")]
     pub auto_scan: bool,
+    #[serde(default)]
+    pub item_overrides: HashMap<String, ItemOverride>,
     /// Ids of apps kept out of the Apps list.
     #[serde(default)]
     pub hidden: Vec<String>,
