@@ -1052,6 +1052,9 @@ impl SwivlApp {
                 if button(ui, Icon::Info) {
                     self.about_modal.toggle();
                 }
+                if controls::glass_button(ui, "Scan / Reset", 96., ACCENT_CYAN).clicked() {
+                    self.scan_modal_open = !self.scan_modal_open;
+                }
                 let (eye, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
                 let pressed = controls::icon_button_at(ui, eye, Icon::Hidden, 1.);
                 if !self.suggested.is_empty()
@@ -1346,6 +1349,8 @@ impl SwivlApp {
         let reveal = std::mem::take(&mut self.scroll_to_selected);
         let scale = ui.ctx().pixels_per_point();
         self.deck_height = ui.available_height();
+        let mut open_edit: Option<String> = None;
+        let mut delete_id: Option<String> = None;
         let mut set_hidden: Option<(String, bool)> = None;
         let mut pin_toggle: Option<String> = None;
         let mut open_alias: Option<String> = None;
@@ -1398,9 +1403,9 @@ impl SwivlApp {
                         } else if review {
                             &[Icon::Hide, Icon::Keep]
                         } else if item.pinned {
-                            &[Icon::Unpin, Icon::Alias, Icon::Hide]
+                            &[Icon::Unpin, Icon::Alias, Icon::Edit, Icon::Hide, Icon::Close]
                         } else {
-                            &[Icon::Pin, Icon::Alias, Icon::Hide]
+                            &[Icon::Pin, Icon::Alias, Icon::Edit, Icon::Hide, Icon::Close]
                         },
                         enter_hint: if hidden_view {
                             "Restore"
@@ -1416,6 +1421,8 @@ impl SwivlApp {
                 }
                 match out.action {
                     Some(Icon::Alias) => open_alias = Some(item.id.clone()),
+                    Some(Icon::Edit) => open_edit = Some(item.id.clone()),
+                    Some(Icon::Close) => delete_id = Some(item.id.clone()),
                     Some(Icon::Hide) => set_hidden = Some((item.id.clone(), true)),
                     Some(Icon::Unhide) => set_hidden = Some((item.id.clone(), false)),
                     Some(Icon::Keep) => keep = Some(item.id.clone()),
@@ -1441,6 +1448,25 @@ impl SwivlApp {
             } else {
                 self.launch_available_by_filtered_idx(row);
             }
+        }
+        if let Some(id) = open_edit {
+            if let Some(item) = self.available.iter().find(|e| e.id == id) {
+                self.item_editor = Some((
+                    item.id.clone(),
+                    item.name.clone(),
+                    item.description.clone(),
+                    item.args.clone().unwrap_or_default(),
+                ));
+            }
+        }
+        if let Some(id) = delete_id {
+            self.available.retain(|e| e.id != id);
+            self.config
+                .custom_items
+                .retain(|p| p.to_string_lossy().to_lowercase() != id.split('|').next().unwrap_or(""));
+            save_config(&self.config);
+            save_index_cache(&self.available);
+            self.refilter();
         }
         if let Some((id, hide)) = set_hidden {
             self.set_hidden(&id, hide);
