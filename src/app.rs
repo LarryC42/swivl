@@ -1720,48 +1720,131 @@ impl SwivlApp {
     fn show_editors(&mut self, ctx: &egui::Context) {
         if let Some((id, mut name, mut desc, mut args)) = self.item_editor.take() {
             let mut keep = true;
-            egui::Window::new("Edit Item (F2)")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            let screen = ctx.screen_rect();
+            egui::Area::new(egui::Id::new("swivl_edit_scrim"))
+                .order(egui::Order::Middle)
+                .fixed_pos(screen.min)
                 .show(ctx, |ui| {
-                    ui.set_min_width(360.0);
-                    ui.label("Title:");
-                    ui.text_edit_singleline(&mut name);
-                    ui.add_space(4.0);
-                    ui.label("Description:");
-                    ui.text_edit_singleline(&mut desc);
-                    ui.add_space(4.0);
-                    ui.label("Parameters (args):");
-                    ui.text_edit_singleline(&mut args);
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Save").clicked() {
-                            let ov = crate::model::ItemOverride {
-                                name: (!name.trim().is_empty()).then(|| name.trim().to_string()),
-                                description: Some(desc.trim().to_string()),
-                                args: Some(args.trim().to_string()),
-                            };
-                            self.config.item_overrides.insert(id.clone(), ov);
-                            for item in &mut self.available {
-                                if item.id == id {
-                                    if !name.trim().is_empty() {
-                                        item.name = name.trim().to_string();
-                                    }
-                                    item.description = desc.trim().to_string();
-                                    item.args = (!args.trim().is_empty())
-                                        .then(|| args.trim().to_string());
-                                }
+                    let (rect, resp) =
+                        ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                    ui.painter().rect_filled(
+                        rect,
+                        0.0,
+                        Color32::from_rgba_unmultiplied(4, 7, 14, 185),
+                    );
+                    if resp.clicked() {
+                        keep = false;
+                    }
+                });
+
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                keep = false;
+            }
+
+            egui::Area::new(egui::Id::new("swivl_edit_card"))
+                .order(egui::Order::Foreground)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(16, 20, 34))
+                        .stroke(egui::Stroke::new(
+                            1.2_f32,
+                            Color32::from_rgba_unmultiplied(
+                                ACCENT_CYAN.r(),
+                                ACCENT_CYAN.g(),
+                                ACCENT_CYAN.b(),
+                                120,
+                            ),
+                        ))
+                        .corner_radius(egui::CornerRadius::same(16))
+                        .shadow(egui::epaint::Shadow {
+                            offset: [0, 14],
+                            blur: 36,
+                            spread: 4,
+                            color: Color32::from_rgba_unmultiplied(0, 0, 0, 205),
+                        })
+                        .inner_margin(egui::Margin::symmetric(24, 20))
+                        .show(ui, |ui| {
+                            ui.set_width(420.0);
+                            ui.label(
+                                egui::RichText::new("EDIT ITEM")
+                                    .size(16.0)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            ui.label(
+                                egui::RichText::new(
+                                    "Customize title, description, and launch parameters",
+                                )
+                                .size(11.5)
+                                .color(INK_FAINT),
+                            );
+                            ui.add_space(12.0);
+
+                            for (label, val) in [
+                                ("TITLE", &mut name),
+                                ("DESCRIPTION", &mut desc),
+                                ("PARAMETERS (ARGS)", &mut args),
+                            ] {
+                                ui.label(
+                                    egui::RichText::new(label)
+                                        .size(10.5)
+                                        .strong()
+                                        .color(ACCENT_CYAN),
+                                );
+                                ui.add_space(3.0);
+                                egui::Frame::new()
+                                    .fill(Color32::from_rgb(10, 13, 23))
+                                    .stroke(egui::Stroke::new(
+                                        1.0_f32,
+                                        Color32::from_rgba_unmultiplied(110, 150, 220, 80),
+                                    ))
+                                    .corner_radius(egui::CornerRadius::same(8))
+                                    .inner_margin(egui::Margin::symmetric(10, 6))
+                                    .show(ui, |ui| {
+                                        ui.add_sized(
+                                            [ui.available_width(), 22.0],
+                                            TextEdit::singleline(val)
+                                                .frame(false)
+                                                .font(font(13.5))
+                                                .text_color(INK),
+                                        );
+                                    });
+                                ui.add_space(8.0);
                             }
-                            save_config(&self.config);
-                            save_index_cache(&self.available);
-                            self.refilter();
-                            keep = false;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            keep = false;
-                        }
-                    });
+
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if controls::glass_button(ui, "Save", 96., ACCENT_CYAN).clicked()
+                                {
+                                    let ov = crate::model::ItemOverride {
+                                        name: (!name.trim().is_empty())
+                                            .then(|| name.trim().to_string()),
+                                        description: Some(desc.trim().to_string()),
+                                        args: Some(args.trim().to_string()),
+                                    };
+                                    self.config.item_overrides.insert(id.clone(), ov);
+                                    for item in &mut self.available {
+                                        if item.id == id {
+                                            if !name.trim().is_empty() {
+                                                item.name = name.trim().to_string();
+                                            }
+                                            item.description = desc.trim().to_string();
+                                            item.args = (!args.trim().is_empty())
+                                                .then(|| args.trim().to_string());
+                                        }
+                                    }
+                                    save_config(&self.config);
+                                    save_index_cache(&self.available);
+                                    self.refilter();
+                                    keep = false;
+                                }
+                                ui.add_space(6.0);
+                                if controls::glass_button(ui, "Cancel", 96., INK_FAINT).clicked() {
+                                    keep = false;
+                                }
+                            });
+                        });
                 });
             if keep {
                 self.item_editor = Some((id, name, desc, args));
