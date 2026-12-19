@@ -1662,6 +1662,60 @@ impl SwivlApp {
         focus_tint
     }
 
+fn rich_3d_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let (rect, resp) = ui.allocate_exact_size(vec2(18., 18.), Sense::click());
+        let p = ui.painter();
+        p.rect_filled(
+            rect.translate(vec2(0., 1.5)),
+            5.0,
+            Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+        );
+        p.rect_filled(
+            rect,
+            5.0,
+            if *checked {
+                Color32::from_rgb(26, 70, 96)
+            } else if resp.hovered() {
+                Color32::from_rgb(24, 30, 48)
+            } else {
+                Color32::from_rgb(13, 17, 29)
+            },
+        );
+        p.rect_stroke(
+            rect,
+            5.0,
+            egui::Stroke::new(
+                1.2_f32,
+                if *checked {
+                    ACCENT_CYAN
+                } else if resp.hovered() {
+                    Color32::from_rgba_unmultiplied(130, 180, 255, 160)
+                } else {
+                    Color32::from_rgba_unmultiplied(100, 130, 180, 75)
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        if *checked {
+            let c = rect.center();
+            let ck = egui::Stroke::new(1.8_f32, Color32::WHITE);
+            p.line_segment([c + vec2(-4.5, 0.), c + vec2(-1.0, 3.5)], ck);
+            p.line_segment([c + vec2(-1.0, 3.5), c + vec2(4.5, -3.5)], ck);
+        }
+        let lbl_resp = ui.add(
+            egui::Label::new(egui::RichText::new(label).size(13.0).color(INK))
+                .sense(Sense::click()),
+        );
+        if resp.clicked() || lbl_resp.clicked() {
+            *checked = !*checked;
+            changed = true;
+        }
+    });
+    changed
+}
+
     fn show_scan_modal(&mut self, ctx: &egui::Context) {
         if !self.scan_modal_open {
             return;
@@ -1724,10 +1778,11 @@ impl SwivlApp {
                                 .color(INK_FAINT),
                         );
                         ui.add_space(10.0);
-                        if ui
-                            .checkbox(&mut self.config.auto_scan, "Auto-scan on startup")
-                            .changed()
-                        {
+                        if Self::rich_3d_checkbox(
+                            ui,
+                            &mut self.config.auto_scan,
+                            "Auto-scan on startup",
+                        ) {
                             save_config(&self.config);
                         }
                         ui.add_space(6.0);
@@ -1739,33 +1794,41 @@ impl SwivlApp {
                         );
                         ui.add_space(4.0);
                         let mut src_changed = false;
-                        src_changed |= ui
-                            .checkbox(&mut self.config.scan_sources.taskbar, "Taskbar")
-                            .changed();
-                        src_changed |= ui
-                            .checkbox(&mut self.config.scan_sources.pinned_start, "Pinned Start Menu")
-                            .changed();
-                        src_changed |= ui
-                            .checkbox(&mut self.config.scan_sources.desktop, "Desktop")
-                            .changed();
-                        src_changed |= ui
-                            .checkbox(&mut self.config.scan_sources.start_menu, "Start Menu")
-                            .changed();
-                        src_changed |= ui
-                            .checkbox(
-                                &mut self.config.scan_sources.winx_cpl,
-                                "Win+X & Control Panel",
-                            )
-                            .changed();
-                        src_changed |= ui
-                            .checkbox(&mut self.config.scan_sources.path, "PATH")
-                            .changed();
+                        src_changed |= Self::rich_3d_checkbox(
+                            ui,
+                            &mut self.config.scan_sources.taskbar,
+                            "Taskbar",
+                        );
+                        src_changed |= Self::rich_3d_checkbox(
+                            ui,
+                            &mut self.config.scan_sources.pinned_start,
+                            "Pinned Start Menu",
+                        );
+                        src_changed |= Self::rich_3d_checkbox(
+                            ui,
+                            &mut self.config.scan_sources.desktop,
+                            "Desktop",
+                        );
+                        src_changed |= Self::rich_3d_checkbox(
+                            ui,
+                            &mut self.config.scan_sources.start_menu,
+                            "Start Menu",
+                        );
+                        src_changed |= Self::rich_3d_checkbox(
+                            ui,
+                            &mut self.config.scan_sources.winx_cpl,
+                            "Win+X & Control Panel",
+                        );
+                        src_changed |=
+                            Self::rich_3d_checkbox(ui, &mut self.config.scan_sources.path, "PATH");
                         if src_changed {
                             save_config(&self.config);
                         }
                         ui.add_space(14.0);
                         ui.horizontal(|ui| {
-                            if controls::glass_button(ui, "Refresh", 96., ACCENT_CYAN).clicked() {
+                            let (ref_rect, _) =
+                                ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+                            if controls::icon_button_at(ui, ref_rect, Icon::Scan, 1.) {
                                 self.available.retain(|e| match e.source.as_str() {
                                     "Taskbar" => self.config.scan_sources.taskbar,
                                     "Pinned Start Menu" => self.config.scan_sources.pinned_start,
@@ -1781,13 +1844,17 @@ impl SwivlApp {
                                 }
                                 close = true;
                             }
-                            ui.add_space(6.0);
-                            if controls::glass_button(ui, "Reset All", 96., ACCENT_RED).clicked() {
+                            ui.add_space(8.0);
+                            let (rst_rect, _) =
+                                ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+                            if controls::icon_button_at(ui, rst_rect, Icon::Close, 1.) {
                                 self.reset_all();
                                 close = true;
                             }
-                            ui.add_space(6.0);
-                            if controls::glass_button(ui, "Close", 84., INK_FAINT).clicked() {
+                            ui.add_space(8.0);
+                            let (cls_rect, _) =
+                                ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+                            if controls::icon_button_at(ui, cls_rect, Icon::Dismiss, 1.) {
                                 close = true;
                             }
                         });
