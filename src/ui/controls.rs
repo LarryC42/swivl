@@ -236,6 +236,40 @@ pub fn icon_button_at(ui: &mut Ui, rect: Rect, icon: Icon, opacity: f32) -> bool
 
 /// Apps / Windows switch: one recessed track with a glowing thumb that
 /// slides between the two views.
+/// Replaces the Apps / Windows switch while the hidden list is showing: one
+/// amber badge that names the view and leads back to Apps when clicked.
+pub fn hidden_badge(ui: &mut Ui, count: usize, accent: Color32) -> bool {
+    let seg = vec2(258., 42.);
+    let (track, _) = ui.allocate_exact_size(seg, Sense::hover());
+    let response = ui.interact(track, ui.id().with("hidden_badge"), Sense::click());
+    let hot = response.hovered();
+    let mut slab = Slab::new(track.shrink(2.), 14., mix(Color32::from_rgb(40, 32, 18), accent, 0.22));
+    slab.top = mix(Color32::from_rgb(46, 36, 20), accent, if hot { 0.34 } else { 0.24 });
+    slab.bottom = mix(Color32::from_rgb(22, 18, 12), accent, 0.1);
+    slab.rim_top = mix(Color32::from_white_alpha(110), accent, 0.5);
+    slab.rim_bottom = fade(accent, 0.6);
+    slab.thickness = 3.;
+    slab.glow = Some(fade(accent, if hot { 0.4 } else { 0.28 }));
+    slab.wash = Some((track.center_bottom(), seg.x * 0.6, fade(accent, 0.4)));
+    paint_slab(ui.painter(), &slab);
+
+    let ink = mix(accent, Color32::WHITE, 0.7);
+    let p = ui.painter();
+    let scale = ui.ctx().pixels_per_point();
+    let snap = |v: f32| (v * scale).round() / scale;
+    Icon::Hidden.draw_scaled(p, egui::pos2(snap(track.left() + 24.), snap(track.center().y)), ink, 0.85);
+    let name = line(ui, "Hidden apps", font_bold(14.), Color32::WHITE, 150.);
+    p.galley(egui::pos2(track.left() + 44., track.center().y - name.size().y * 0.5), name, Color32::WHITE);
+    let n = line(ui, &count.to_string(), font_bold(12.), ink, 60.);
+    let back = line(ui, "‹ Apps", font(12.), fade(ink, 0.9), 80.);
+    p.galley(egui::pos2(track.right() - 18. - back.size().x, track.center().y - back.size().y * 0.5), back, ink);
+    let chip = Rect::from_center_size(egui::pos2(track.right() - 30. - 80., track.center().y), vec2(n.size().x + 14., 20.));
+    p.rect_filled(chip, 10., fade(accent, 0.3));
+    p.galley(chip.center() - n.size() * 0.5, n, ink);
+    tip(&response, "Back to Apps", "Esc");
+    response.clicked()
+}
+
 pub fn view_switch(ui: &mut Ui, active: usize, counts: [usize; 2]) -> Option<usize> {
     let seg = vec2(126., 36.);
     let (track, _) = ui.allocate_exact_size(vec2(seg.x * 2. + 6., seg.y + 6.), Sense::hover());

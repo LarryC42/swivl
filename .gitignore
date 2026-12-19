@@ -21,3 +21,6 @@ __pycache__/
 Thumbs.db
 .vscode/
 .idea/
+
+# Packaged release archives (attach to a GitHub release instead)
+/swivl-*.zip

@@ -22,6 +22,7 @@ fn load_app_icon() -> Option<egui::IconData> {
 
 fn main() -> eframe::Result<()> {
     env_logger::init();
+    install_crash_log();
     if windows_os::tray::summon_existing() {
         return Ok(());
     }
@@ -45,4 +46,26 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(SwivlApp::new(cc)))),
     )
+}
+
+/// A release build has no console, so a crash would vanish silently. Write the
+/// panic and where it happened to `%APPDATA%\swivl\crash.log` before exiting.
+fn install_crash_log() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(dir) = dirs::config_dir().map(|d| d.join("swivl")) {
+            let _ = std::fs::create_dir_all(&dir);
+            let trace = std::backtrace::Backtrace::force_capture();
+            let entry = format!("{info}\n{trace}\n\n");
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("crash.log"))
+            {
+                use std::io::Write;
+                let _ = file.write_all(entry.as_bytes());
+            }
+        }
+        previous(info);
+    }));
 }

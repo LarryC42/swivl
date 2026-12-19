@@ -128,6 +128,77 @@ pub struct UserConfig {
     pub keep: Vec<String>,
 }
 
+/// Command-line programs that need arguments or a console to be useful, so they
+/// are not what you launch from a launcher. Matched on the program's file name
+/// (lower case) for entries found on PATH. Hidden apps can always be restored.
+pub const COMMAND_LINE_TOOLS: &[&str] = &[
+    "__nvcc_device_query", "acyclic", "agentservice", "aggregatorhost", "alembic",
+    "applicationframehost", "appvclient", "appvnice", "appvshnotify", "arp", "at", "atbroker",
+    "attrib", "audiodg", "awk", "backgroundtaskhost", "base32", "base64", "basename", "basenc",
+    "bcdboot", "bcdedit", "bcomps", "bitsadmin", "bootsect", "cacls", "calibr-mcp", "cargo",
+    "cargo-clippy", "cargo-deny", "cargo-fmt", "cargo-fuzz", "cargo-llvm-cov", "cargo-miri",
+    "cat", "ccomps", "certutil", "chcp", "chgusr", "chkdsk", "chkntfs", "choice", "cipher",
+    "circo", "cksum", "clawdhub", "clawhub", "clinfo", "clippy-driver", "cloudnotifications",
+    "cmdkey", "cmdl32", "cmstp", "comm", "comp", "compact", "compute-sanitizer", "conhost",
+    "convert", "corepack", "cp", "credentialuibroker", "cscript", "csplit", "csrss", "csv2rdf",
+    "csvw2datasette", "csvw2json", "csvw2markdown", "csvw2sqlite", "csvwdescribe",
+    "csvwvalidate", "ctfmon", "cu++filt", "cudafe++", "cuobjdump", "curl", "cut", "dashost",
+    "dataexchangehost", "date", "debugpy", "debugpy-adapter", "devicecensus", "df", "dijkstra",
+    "dirname", "diskpart", "diskperf", "disksnapshot", "dism", "dllhost",
+    "dmnotificationbroker", "dnx", "dot", "dot2gxl", "dot_builtins", "dotenv", "dotnet",
+    "driverquery", "dsregcmd", "dtexec", "dtsinstall", "dtutil", "du", "dwm", "dxdiag", "echo",
+    "edgepaint", "env", "expand", "expr", "extrac32", "f2py", "factor", "false", "fatbinary",
+    "fc", "fd", "fdp", "ffmpeg", "ffplay", "ffprobe", "find", "findstr", "flask", "fmt", "fold",
+    "fontdrvhost", "fonttools", "forfiles", "format", "fsutil", "ftp", "gawk", "gawk-3.1.6",
+    "getmac", "gh", "git", "git-lfs", "git-receive-pack", "git-upload-pack", "gitk", "gml2gv",
+    "go", "gofmt", "golem-x86_64-pc-windows-msvc", "gopls", "gpresult", "gpupdate",
+    "graphml2gv", "grep", "gv2gml", "gv2gxl", "gvcolor", "gvgen", "gvmap", "gvpack", "gvpr",
+    "gxl2dot", "gxl2gv", "head", "hf", "hh", "hostname", "html2image", "html2text", "hvax64",
+    "hvc", "hvix64", "hvsievaluator", "icacls", "interpreter", "interpreter-classic",
+    "ipconfig", "ipython", "ipython3", "isolationproxy", "isympy", "join", "jq", "jsonschema",
+    "jupyter", "jupyter-kernel", "jupyter-kernelspec", "jupyter-migrate", "jupyter-run",
+    "jupyter-troubleshoot", "klist", "knowledge-mcp", "kokoro", "ksetup", "ktmutil", "label",
+    "link", "litellm", "litellm-proxy", "llama", "lms", "ln", "locator", "lockapphost",
+    "lodctr", "logman", "logoff", "logonui", "ls", "lsaiso", "lsass", "makecab", "mako-render",
+    "markdown-it", "mcp", "mcporter", "md5sum", "microsoftedgebchost", "microsoftedgecp",
+    "microsoftedgesh", "mkdir", "mktemp", "mm2gv", "mode", "more", "mountvol", "msdtc", "msg",
+    "msiexec", "mv", "nano-pdf", "nbtstat", "ncu", "ncu-ui", "neato", "net", "net1", "netcfg",
+    "netsh", "netstat", "nl", "nltest", "nop", "normalizer", "npm", "nproc", "npx", "nslookup",
+    "ntoskrnl", "numfmt", "numpy-config", "nvcc", "nvdebugdump", "nvdisasm", "nvidia-smi",
+    "nvlink", "nvprune", "nvspinfo", "od", "onnxruntime_test", "openai", "openssl", "osage",
+    "patchwork", "pathchk", "pathping", "pgawk", "pgawk-3.1.6", "phonemize", "pi", "ping",
+    "pip", "pip3", "pip3.12", "pip3.14", "piper", "pnputil", "powercfg", "pr", "print",
+    "printenv", "printf", "proximityuxhost", "ptx", "ptxas", "pwd", "pybabel", "pyftmerge",
+    "pyftsubset", "pygmentize", "pymupdf", "pymupdf-config", "pyrsa-decrypt", "pyrsa-encrypt",
+    "pyrsa-keygen", "pyrsa-priv2pub", "pyrsa-sign", "pyrsa-verify", "pywin32_postinstall",
+    "pywin32_testall", "qprocess", "query", "quser", "qwinsta", "rdf2dot",
+    "rdfgraphisomorphism", "rdfpipe", "rdfs2dot", "readlink", "realpath", "reg", "regini",
+    "regsvr32", "relog", "repomix", "rg", "rm", "rmdir", "robocopy", "route", "rundll32",
+    "runtimebroker", "rust-analyzer", "rust-gdb", "rust-gdbgui", "rust-lldb", "rustc",
+    "rustdoc", "rustfmt", "rustup", "sc", "sccmap", "schtasks", "scp", "searchfilterhost",
+    "searchindexer", "searchprotocolhost", "securekernel", "securityhealthhost",
+    "securityhealthservice", "sed", "sensordataservice", "sensorruntimebroker", "seq",
+    "services", "sessionmsg", "setx", "sfdp", "sftp", "sha1sum", "sha224sum", "sha256sum",
+    "sha384sum", "sha512sum", "shellappruntime", "shellhost", "shuf", "shutdown", "sihost",
+    "sleep", "smss", "sort", "spacy", "sparqlquery", "split", "spoolsv", "sppsvc", "sqldiff",
+    "sqlformat", "sqlite3", "sqlite3_analyzer", "sqlite3_rsync", "ssh", "ssh-add", "ssh-agent",
+    "ssh-keygen", "ssh-keyscan", "sshd", "stat", "streamlit", "subst", "sum", "svchost",
+    "systeminfo", "systemsettingsbroker", "systemuwplauncher", "tabulate", "tac", "tail",
+    "takeown", "tar", "taskhostw", "taskkill", "tasklist", "tb-gcp-uploader", "tee", "telnet",
+    "test", "tig", "timeout", "tinker-gui", "tiny-agents", "tokenbrokercookies", "tools-mcp",
+    "torchfrtrace", "torchrun", "touch", "tpminit", "tpmtool", "tpmvscmgr", "tpmvscmgrsvr",
+    "tqdm", "tr", "tracert", "tred", "tree", "true", "truncate", "tskill", "tsort", "ttx",
+    "twopi", "typeperf", "typer", "tzutil", "unexpand", "unflatten", "uniq", "unlink",
+    "unlodctr", "unsloth", "updatecli", "uptime", "useraccountbroker", "userinit", "uv",
+    "uvicorn", "uvx", "vmcompute", "vmcomputeagent", "vmms", "vmsp", "vmwp", "vsjitdebugger",
+    "vssadmin", "vulkaninfo", "w32tm", "wails", "waitfor", "watchmedo", "wbadmin", "wc",
+    "websockets", "werfault", "werfaultsecure", "wermgr", "wevtutil", "where", "whoami",
+    "wininit", "winlogon", "winrm", "winrs", "wix", "wmiapsrv", "wmiprvse", "wolf-cli",
+    "wolker-mcp", "wscript", "wslc", "wslcsession", "wslg", "wslhost", "wslrelay", "wslservice",
+    "wuauclt", "wudfcompanionhost", "wudfhost", "wusa", "wwahost", "xargs", "xcopy", "yes",
+    "zeroclaw",
+];
+
 /// Start Menu filler nobody launches on purpose: uninstallers, readmes,
 /// licenses, help files and links to websites.
 pub fn looks_like_clutter(item: &AppEntry) -> bool {
@@ -135,6 +206,9 @@ pub fn looks_like_clutter(item: &AppEntry) -> bool {
         return false;
     }
     let name = item.name.to_lowercase();
+    if item.source == "PATH" && COMMAND_LINE_TOOLS.contains(&name.as_str()) {
+        return true;
+    }
     let phrases = [
         "uninstall", "uninst", "readme", "read me", "license", "licence", "eula",
         "release notes", "changelog", "change log", "what's new", "whats new",
@@ -191,4 +265,13 @@ fn clutter_is_recognised_without_catching_real_apps() {
         assert!(!looks_like_clutter(&entry(name, path, exe)), "{name}");
     }
     assert!(!looks_like_clutter(&entry("Help", "C:\\x", ItemKind::Location)));
+    // Command-line tools are only clutter when they were found on PATH.
+    let mut xcopy = entry("xcopy", "C:\\Windows\\system32\\xcopy.exe", exe);
+    xcopy.source = "PATH".into();
+    assert!(looks_like_clutter(&xcopy));
+    xcopy.source = "Start Menu".into();
+    assert!(!looks_like_clutter(&xcopy));
+    let mut wt = entry("wt", "C:\\b\\wt.exe", exe);
+    wt.source = "PATH".into();
+    assert!(!looks_like_clutter(&wt));
 }

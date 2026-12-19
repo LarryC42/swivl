@@ -820,8 +820,7 @@ impl eframe::App for SwivlApp {
         // Ease the stage lighting toward whatever is in focus.
         let goal = focus_tint.unwrap_or(match self.view {
             ActiveView::Available => ACCENT_BLUE,
-            ActiveView::Hidden => INK_FAINT,
-            ActiveView::Suggested => ACCENT_GOLD,
+            ActiveView::Hidden | ActiveView::Suggested => ACCENT_GOLD,
             ActiveView::Running => ACCENT_VIOLET,
         });
         let k = 1. - (-ctx.input(|i| i.stable_dt).min(0.05) * 4.).exp();
@@ -874,10 +873,16 @@ impl SwivlApp {
                 Color32::WHITE,
             );
             ui.add_space(6.);
-            let active = (self.view == ActiveView::Running) as usize;
-            let counts = [self.filtered_available.len(), self.filtered_running.len()];
-            if let Some(i) = controls::view_switch(ui, active, counts) {
-                self.switch_view([ActiveView::Available, ActiveView::Running][i]);
+            if matches!(self.view, ActiveView::Hidden | ActiveView::Suggested) {
+                if controls::hidden_badge(ui, self.filtered_hidden.len(), ACCENT_GOLD) {
+                    self.switch_view(ActiveView::Available);
+                }
+            } else {
+                let active = (self.view == ActiveView::Running) as usize;
+                let counts = [self.filtered_available.len(), self.filtered_running.len()];
+                if let Some(i) = controls::view_switch(ui, active, counts) {
+                    self.switch_view([ActiveView::Available, ActiveView::Running][i]);
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
@@ -1158,8 +1163,10 @@ impl SwivlApp {
 
         let hidden_view = self.view == ActiveView::Hidden;
         let review = self.view == ActiveView::Suggested;
-        if (hidden_view || review) && !self.suggested.is_empty() {
-            self.show_suggestion(ui);
+        if (hidden_view || review) && !self.suggested.is_empty() && self.show_suggestion(ui) {
+            // The lists changed under us; the next frame lays them out afresh.
+            ui.ctx().request_repaint();
+            return None;
         }
         let mut keep: Option<String> = None;
         let total = self.rows();
@@ -1187,7 +1194,9 @@ impl SwivlApp {
         );
         self.deck_apps
             .show(ui, total, selected, reveal, |ui, slot| {
-                let item = &available[filtered[slot.row]];
+                let Some(item) = filtered.get(slot.row).map(|&i| &available[i]) else {
+                    return;
+                };
                 let source = icon_source(item);
                 icons.request(&source, scale);
                 let mut chips = Vec::new();
@@ -1282,7 +1291,9 @@ impl SwivlApp {
     }
 
     /// Offer to put away Start Menu filler. Nothing is hidden until accepted.
-    fn show_suggestion(&mut self, ui: &mut Ui) {
+    /// Returns true when the click changed which list is showing or what it
+    /// holds, so the caller must not lay out this frame's list.
+    fn show_suggestion(&mut self, ui: &mut Ui) -> bool {
         let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.), Sense::hover());
         let rect = outer.shrink2(vec2(12., 3.));
         let mut slab = Slab::new(rect, 14., mix(Color32::from_rgb(24, 28, 40), ACCENT_GOLD, 0.1));
@@ -1329,7 +1340,7 @@ impl SwivlApp {
             tip(&look, "Go through the suggestions one by one", "Ctrl+R");
             if look.clicked() {
                 self.switch_view(ActiveView::Suggested);
-                return;
+                return true;
             }
         }
         let accent = if review { ACCENT_GOLD } else { INK_FAINT };
@@ -1339,9 +1350,12 @@ impl SwivlApp {
         tip(&keep, "Keep them and stop suggesting", "Click");
         if hide.clicked() {
             self.resolve_suggestions(true);
+            return true;
         } else if keep.clicked() {
             self.resolve_suggestions(false);
+            return true;
         }
+        false
     }
 
     fn show_running(&mut self, ui: &mut Ui) -> Option<Color32> {
