@@ -50,12 +50,25 @@ pub struct AppEntry {
     pub last_used: u64,
 }
 
+pub fn source_priority(source: &str) -> u8 {
+    match source {
+        "Pinned Start Menu" => 0,
+        "Taskbar" => 1,
+        "Desktop" | "Public Desktop" => 2,
+        "Start Menu" => 3,
+        "Win+X" | "Control Panel" => 4,
+        "PATH" => 5,
+        _ => 6,
+    }
+}
+
 pub fn sort_available_entries(entries: &mut [AppEntry]) {
     entries.sort_by(|a, b| {
         b.pinned
             .cmp(&a.pinned)
             .then_with(|| b.use_count.cmp(&a.use_count))
             .then_with(|| b.last_used.cmp(&a.last_used))
+            .then_with(|| source_priority(&a.source).cmp(&source_priority(&b.source)))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 }

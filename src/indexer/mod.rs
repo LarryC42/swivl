@@ -11,7 +11,29 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
     let mut entries = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    // 1. Desktop (User & Public)
+    // 1. Pinned Start Menu (classic/pinned shortcuts if present)
+    if let Some(appdata) = dirs::data_dir() {
+        let pinned_sm = appdata
+            .join("Microsoft")
+            .join("Internet Explorer")
+            .join("Quick Launch")
+            .join("User Pinned")
+            .join("StartMenu");
+        scan_folder(&pinned_sm, "Pinned Start Menu", 2, &mut entries, &mut seen, cfg);
+    }
+
+    // 2. Taskbar Pinned
+    if let Some(appdata) = dirs::data_dir() {
+        let taskbar = appdata
+            .join("Microsoft")
+            .join("Internet Explorer")
+            .join("Quick Launch")
+            .join("User Pinned")
+            .join("TaskBar");
+        scan_folder(&taskbar, "Taskbar", 2, &mut entries, &mut seen, cfg);
+    }
+
+    // 3. Desktop (User & Public)
     if let Some(desktop) = dirs::desktop_dir() {
         scan_folder(&desktop, "Desktop", 2, &mut entries, &mut seen, cfg);
     }
@@ -26,18 +48,7 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
         );
     }
 
-    // 2. Taskbar Pinned
-    if let Some(appdata) = dirs::data_dir() {
-        let taskbar = appdata
-            .join("Microsoft")
-            .join("Internet Explorer")
-            .join("Quick Launch")
-            .join("User Pinned")
-            .join("TaskBar");
-        scan_folder(&taskbar, "Taskbar", 2, &mut entries, &mut seen, cfg);
-    }
-
-    // 3. Start Menu (User & All Users)
+    // 4. Start Menu (User & All Users)
     if let Some(appdata) = dirs::data_dir() {
         let user_sm = appdata
             .join("Microsoft")
@@ -55,18 +66,16 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
         scan_folder(&common_sm, "Start Menu", 4, &mut entries, &mut seen, cfg);
     }
 
-    // 4. System & User PATH
+    // 5. Control Panel & Win+X Locations
+    add_winx_entries(&mut entries, &mut seen, cfg);
+    add_control_panel_entries(&mut entries, &mut seen, cfg);
+
+    // 6. System & User PATH
     if let Ok(path_var) = env::var("PATH") {
         for dir in env::split_paths(&path_var) {
             scan_folder(&dir, "PATH", 1, &mut entries, &mut seen, cfg);
         }
     }
-
-    // 5. Control Panel & Applets
-    add_control_panel_entries(&mut entries, &mut seen, cfg);
-
-    // 6. Windows+X Locations
-    add_winx_entries(&mut entries, &mut seen, cfg);
 
     // Apply persisted usage stats & sort: pinned -> frequency -> MRU -> alphabetical
     for item in &mut entries {
