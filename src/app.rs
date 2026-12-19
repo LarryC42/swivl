@@ -162,7 +162,7 @@ impl SwivlApp {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.key_pressed(Key::F12)) {
-            self.power_modal.open = !self.power_modal.open;
+            self.power_modal.toggle();
         }
         if self.power_modal.open {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -258,7 +258,7 @@ impl eframe::App for SwivlApp {
                         .button(RichText::new("Power [F12]").color(Color32::from_rgb(255, 130, 130)))
                         .clicked()
                     {
-                        self.power_modal.open = true;
+                        self.power_modal.toggle();
                     }
                     if ui.button("About").clicked() {
                         self.about_open = !self.about_open;
