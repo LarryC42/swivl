@@ -76,9 +76,11 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
     add_location_entries(&mut entries, &mut seen, cfg);
 
     // 6. System & User PATH
-    if let Ok(path_var) = env::var("PATH") {
-        for dir in env::split_paths(&path_var) {
-            scan_folder(&dir, "PATH", 1, &mut entries, &mut seen, cfg);
+    if cfg.scan_sources.path {
+        if let Ok(path_var) = env::var("PATH") {
+            for dir in env::split_paths(&path_var) {
+                scan_folder(&dir, "PATH", 1, &mut entries, &mut seen, cfg);
+            }
         }
     }
 
