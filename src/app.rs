@@ -685,8 +685,14 @@ impl SwivlApp {
             if self.view == ActiveView::Running && ctx.input(|i| i.key_pressed(Key::Delete)) {
                 if let Some(&idx) = self.filtered_running.get(self.selected_idx) {
                     if let Some(w) = self.running.get(idx) {
-                        close_window(w.hwnd);
-                        self.refresh_running();
+                        let hwnd = w.hwnd;
+                        let prev_row = self.selected_idx;
+                        close_window(hwnd);
+                        self.running.retain(|r| r.hwnd != hwnd);
+                        self.refilter();
+                        let len = self.filtered_running.len();
+                        self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
+                        self.scroll_to_selected = true;
                     }
                 }
             }
@@ -1685,8 +1691,13 @@ impl SwivlApp {
             }
         }
         if let Some(hwnd) = to_close {
+            let prev_row = self.selected_idx;
             close_window(hwnd);
-            self.refresh_running();
+            self.running.retain(|r| r.hwnd != hwnd);
+            self.refilter();
+            let len = self.filtered_running.len();
+            self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
+            self.scroll_to_selected = true;
         }
         if let Some(pair) = to_rename {
             self.rename_editor = Some(pair);
