@@ -1468,6 +1468,7 @@ impl SwivlApp {
             }
         }
         if let Some(id) = delete_id {
+            let prev_row = self.selected_idx;
             self.available.retain(|e| e.id != id);
             self.config
                 .custom_items
@@ -1475,6 +1476,9 @@ impl SwivlApp {
             save_config(&self.config);
             save_index_cache(&self.available);
             self.refilter();
+            let len = self.filtered_available.len();
+            self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
+            self.scroll_to_selected = true;
         }
         if let Some((id, hide)) = set_hidden {
             self.set_hidden(&id, hide);
@@ -1482,7 +1486,11 @@ impl SwivlApp {
             self.keep_suggested(&id);
         }
         if let Some(id) = pin_toggle {
+            let prev_row = self.selected_idx;
             self.toggle_pin(&id);
+            let len = self.filtered_available.len();
+            self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
+            self.scroll_to_selected = true;
         }
         if let Some(id) = open_alias {
             let existing = self
