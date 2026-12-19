@@ -1742,6 +1742,7 @@ impl SwivlApp {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 keep = false;
             }
+            let enter_save = ctx.input(|i| i.key_pressed(Key::Enter));
 
             egui::Area::new(egui::Id::new("swivl_edit_card"))
                 .order(egui::Order::Foreground)
@@ -1817,8 +1818,65 @@ impl SwivlApp {
 
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
-                                if controls::glass_button(ui, "Save", 96., ACCENT_CYAN).clicked()
-                                {
+                                let (save_rect, save_resp) =
+                                    ui.allocate_exact_size(vec2(40., 34.), Sense::click());
+                                ui.painter().rect_filled(
+                                    save_rect,
+                                    9.0,
+                                    if save_resp.hovered() {
+                                        Color32::from_rgb(32, 82, 72)
+                                    } else {
+                                        Color32::from_rgb(24, 62, 54)
+                                    },
+                                );
+                                ui.painter().rect_stroke(
+                                    save_rect,
+                                    9.0,
+                                    egui::Stroke::new(1.2_f32, ACCENT_CYAN),
+                                    egui::StrokeKind::Inside,
+                                );
+                                // Hand-drawn checkmark
+                                let c = save_rect.center();
+                                let ck = egui::Stroke::new(2.0_f32, Color32::WHITE);
+                                ui.painter().line_segment(
+                                    [c + vec2(-6., 0.), c + vec2(-1.5, 5.)],
+                                    ck,
+                                );
+                                ui.painter().line_segment(
+                                    [c + vec2(-1.5, 5.), c + vec2(7., -5.)],
+                                    ck,
+                                );
+                                let save_clicked = save_resp.clicked();
+                                save_resp.on_hover_text("Save (Enter)");
+
+                                ui.add_space(8.0);
+                                let (cancel_rect, cancel_resp) =
+                                    ui.allocate_exact_size(vec2(40., 34.), Sense::click());
+                                ui.painter().rect_filled(
+                                    cancel_rect,
+                                    9.0,
+                                    if cancel_resp.hovered() {
+                                        Color32::from_rgb(52, 40, 60)
+                                    } else {
+                                        Color32::from_rgb(38, 30, 44)
+                                    },
+                                );
+                                ui.painter().rect_stroke(
+                                    cancel_rect,
+                                    9.0,
+                                    egui::Stroke::new(1.0_f32, INK_FAINT),
+                                    egui::StrokeKind::Inside,
+                                );
+                                crate::ui::symbols::paint_close_icon(
+                                    ui.painter(),
+                                    cancel_rect.center(),
+                                    14.0,
+                                    Color32::WHITE,
+                                );
+                                let cancel_clicked = cancel_resp.clicked();
+                                cancel_resp.on_hover_text("Cancel (Esc)");
+
+                                if save_clicked || enter_save {
                                     let ov = crate::model::ItemOverride {
                                         name: (!name.trim().is_empty())
                                             .then(|| name.trim().to_string()),
@@ -1841,8 +1899,7 @@ impl SwivlApp {
                                     self.refilter();
                                     keep = false;
                                 }
-                                ui.add_space(6.0);
-                                if controls::glass_button(ui, "Cancel", 96., INK_FAINT).clicked() {
+                                if cancel_clicked {
                                     keep = false;
                                 }
                             });
