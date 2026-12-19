@@ -1,5 +1,7 @@
 use crate::cache::icons::IconCache;
-use crate::cache::storage::{load_config, load_index_cache, save_config, save_index_cache};
+use crate::cache::storage::{
+    clear_index_cache, load_config, load_index_cache, save_config, save_index_cache,
+};
 use crate::indexer::build_available_index;
 use crate::model::{
     looks_like_clutter, sort_available_entries, ActiveView, AppEntry, ItemKind, RunningEntry, UserConfig,
@@ -117,7 +119,11 @@ impl SwivlApp {
 
         let config = load_config();
         let cached_available = load_index_cache(&config);
-        let rx = start_index(&config);
+        let rx = if config.auto_scan {
+            Some(start_index(&config))
+        } else {
+            None
+        };
 
         let (request, snapshots) = window_worker(cc.egui_ctx.clone());
         let hidden_ids = config.hidden.iter().cloned().collect();
@@ -146,7 +152,7 @@ impl SwivlApp {
             icons: IconCache::new(),
             power_modal: PowerModalState::new(has_pending_windows_update()),
             about_modal: AboutModalState::new(),
-            index_rx: Some(rx),
+            index_rx: rx,
             matcher: SkimMatcherV2::default(),
             alias_editor: None,
             rename_editor: None,
@@ -158,6 +164,23 @@ impl SwivlApp {
         app.refilter();
         app.refresh_running();
         app
+    }
+
+    fn reset_all(&mut self) {
+        self.index_rx = None;
+        self.available.clear();
+        self.suggested.clear();
+        self.hidden_ids.clear();
+        self.query.clear();
+        self.config.custom_items.clear();
+        self.config.pinned.clear();
+        self.config.aliases.clear();
+        self.config.usage.clear();
+        self.config.window_names.clear();
+        self.config.hidden.clear();
+        clear_index_cache();
+        save_config(&self.config);
+        self.refilter();
     }
 
     fn refresh_running(&mut self) {
@@ -424,6 +447,20 @@ impl SwivlApp {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::R)) {
+            self.reset_all();
+        } else if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::R)) {
+            if self.index_rx.is_none() {
+                self.index_rx = Some(start_index(&self.config));
+            }
+        }
+        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::S)) {
+            self.config.auto_scan = !self.config.auto_scan;
+            save_config(&self.config);
+            if self.config.auto_scan && self.index_rx.is_none() {
+                self.index_rx = Some(start_index(&self.config));
+            }
+        }
         if ctx.input(|i| i.key_pressed(Key::F11)) {
             controls::maximize(ctx);
         }

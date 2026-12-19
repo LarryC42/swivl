@@ -63,3 +63,9 @@ pub fn save_index_cache(items: &[AppEntry]) {
         let _ = fs::write(&path, json);
     }
 }
+
+pub fn clear_index_cache() {
+    if let Some(path) = index_cache_path() {
+        let _ = fs::remove_file(path);
+    }
+}

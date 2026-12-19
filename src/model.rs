@@ -121,6 +121,10 @@ pub struct WindowGeometry {
     pub height: f32,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserConfig {
     pub aliases: HashMap<String, Vec<String>>,
@@ -132,6 +136,8 @@ pub struct UserConfig {
     pub window: Option<WindowGeometry>,
     #[serde(default)]
     pub custom_items: Vec<PathBuf>,
+    #[serde(default = "default_true")]
+    pub auto_scan: bool,
     /// Ids of apps kept out of the Apps list.
     #[serde(default)]
     pub hidden: Vec<String>,
