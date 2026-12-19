@@ -11,18 +11,7 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
     let mut entries = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
-    // 1. Pinned Start Menu (classic/pinned shortcuts if present)
-    if let Some(appdata) = dirs::data_dir() {
-        let pinned_sm = appdata
-            .join("Microsoft")
-            .join("Internet Explorer")
-            .join("Quick Launch")
-            .join("User Pinned")
-            .join("StartMenu");
-        scan_folder(&pinned_sm, "Pinned Start Menu", 2, &mut entries, &mut seen, cfg);
-    }
-
-    // 2. Taskbar Pinned
+    // 1. Taskbar Pinned
     if let Some(appdata) = dirs::data_dir() {
         let taskbar = appdata
             .join("Microsoft")
@@ -31,6 +20,17 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
             .join("User Pinned")
             .join("TaskBar");
         scan_folder(&taskbar, "Taskbar", 2, &mut entries, &mut seen, cfg);
+    }
+
+    // 2. Pinned Start Menu (classic/pinned shortcuts if present)
+    if let Some(appdata) = dirs::data_dir() {
+        let pinned_sm = appdata
+            .join("Microsoft")
+            .join("Internet Explorer")
+            .join("Quick Launch")
+            .join("User Pinned")
+            .join("StartMenu");
+        scan_folder(&pinned_sm, "Pinned Start Menu", 2, &mut entries, &mut seen, cfg);
     }
 
     // 3. Desktop (User & Public)
