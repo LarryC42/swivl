@@ -682,7 +682,9 @@ impl SwivlApp {
                     }
                 }
             }
-            if self.view == ActiveView::Running && ctx.input(|i| i.key_pressed(Key::Delete)) {
+            if self.view == ActiveView::Running
+                && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Delete))
+            {
                 if let Some(&idx) = self.filtered_running.get(self.selected_idx) {
                     if let Some(w) = self.running.get(idx) {
                         let hwnd = w.hwnd;
