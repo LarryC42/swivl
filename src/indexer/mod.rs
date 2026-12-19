@@ -116,7 +116,11 @@ pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<Ap
             let Some(target) = res.target else {
                 return None;
             };
-            if !target.exists() {
+            let target_str = target.to_string_lossy();
+            let is_virtual = target_str.starts_with("shell:")
+                || target_str.starts_with("ms-")
+                || target_str.contains("WindowsApps\\");
+            if !is_virtual && !target.exists() {
                 return None;
             }
             let target_ext = target
