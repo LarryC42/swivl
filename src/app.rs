@@ -658,6 +658,24 @@ impl SwivlApp {
                     }
                 }
             }
+            if self.view == ActiveView::Available && ctx.input(|i| i.key_pressed(Key::Delete)) {
+                if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
+                    if let Some(item) = self.available.get(idx).cloned() {
+                        let prev_row = self.selected_idx;
+                        self.available.retain(|e| e.id != item.id);
+                        self.config.custom_items.retain(|p| {
+                            p.to_string_lossy().to_lowercase()
+                                != item.id.split('|').next().unwrap_or("")
+                        });
+                        save_config(&self.config);
+                        save_index_cache(&self.available);
+                        self.refilter();
+                        let len = self.filtered_available.len();
+                        self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
+                        self.scroll_to_selected = true;
+                    }
+                }
+            }
             if self.view == ActiveView::Running && ctx.input(|i| i.key_pressed(Key::Delete)) {
                 if let Some(&idx) = self.filtered_running.get(self.selected_idx) {
                     if let Some(w) = self.running.get(idx) {
