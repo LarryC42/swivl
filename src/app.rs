@@ -1190,6 +1190,8 @@ impl SwivlApp {
         }
         if self.alias_editor.is_none()
             && self.rename_editor.is_none()
+            && self.item_editor.is_none()
+            && !self.scan_modal_open
             && !self.power_modal.open
             && !self.about_modal.open
         {
