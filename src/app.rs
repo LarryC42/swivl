@@ -1057,43 +1057,7 @@ impl SwivlApp {
                 if button(ui, Icon::Info) {
                     self.about_modal.toggle();
                 }
-                let (scan_rect, scan_resp) =
-                    ui.allocate_exact_size(vec2(36., 36.), Sense::click());
-                ui.painter().rect_filled(
-                    scan_rect,
-                    9.0,
-                    if scan_resp.hovered() || self.scan_modal_open {
-                        Color32::from_rgb(28, 42, 68)
-                    } else {
-                        Color32::from_rgb(18, 24, 38)
-                    },
-                );
-                ui.painter().rect_stroke(
-                    scan_rect,
-                    9.0,
-                    egui::Stroke::new(
-                        1.0_f32,
-                        if scan_resp.hovered() || self.scan_modal_open {
-                            ACCENT_CYAN
-                        } else {
-                            Color32::from_rgba_unmultiplied(110, 145, 200, 60)
-                        },
-                    ),
-                    egui::StrokeKind::Inside,
-                );
-                crate::ui::symbols::paint_restart_icon(
-                    ui.painter(),
-                    scan_rect.center(),
-                    17.0,
-                    if scan_resp.hovered() || self.scan_modal_open {
-                        ACCENT_CYAN
-                    } else {
-                        INK
-                    },
-                );
-                let scan_clicked = scan_resp.clicked();
-                scan_resp.on_hover_text("Scan & Reset (F5)");
-                if scan_clicked {
+                if button(ui, Icon::Scan) {
                     self.scan_modal_open = !self.scan_modal_open;
                 }
                 let (eye, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
@@ -1879,63 +1843,16 @@ impl SwivlApp {
 
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
-                                let (save_rect, save_resp) =
-                                    ui.allocate_exact_size(vec2(40., 34.), Sense::click());
-                                ui.painter().rect_filled(
-                                    save_rect,
-                                    9.0,
-                                    if save_resp.hovered() {
-                                        Color32::from_rgb(32, 82, 72)
-                                    } else {
-                                        Color32::from_rgb(24, 62, 54)
-                                    },
-                                );
-                                ui.painter().rect_stroke(
-                                    save_rect,
-                                    9.0,
-                                    egui::Stroke::new(1.2_f32, ACCENT_CYAN),
-                                    egui::StrokeKind::Inside,
-                                );
-                                // Hand-drawn checkmark
-                                let c = save_rect.center();
-                                let ck = egui::Stroke::new(2.0_f32, Color32::WHITE);
-                                ui.painter().line_segment(
-                                    [c + vec2(-6., 0.), c + vec2(-1.5, 5.)],
-                                    ck,
-                                );
-                                ui.painter().line_segment(
-                                    [c + vec2(-1.5, 5.), c + vec2(7., -5.)],
-                                    ck,
-                                );
-                                let save_clicked = save_resp.clicked();
-                                save_resp.on_hover_text("Save (Enter)");
+                                let (save_rect, _) =
+                                    ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+                                let save_clicked =
+                                    controls::icon_button_at(ui, save_rect, Icon::Keep, 1.);
 
                                 ui.add_space(8.0);
-                                let (cancel_rect, cancel_resp) =
-                                    ui.allocate_exact_size(vec2(40., 34.), Sense::click());
-                                ui.painter().rect_filled(
-                                    cancel_rect,
-                                    9.0,
-                                    if cancel_resp.hovered() {
-                                        Color32::from_rgb(52, 40, 60)
-                                    } else {
-                                        Color32::from_rgb(38, 30, 44)
-                                    },
-                                );
-                                ui.painter().rect_stroke(
-                                    cancel_rect,
-                                    9.0,
-                                    egui::Stroke::new(1.0_f32, INK_FAINT),
-                                    egui::StrokeKind::Inside,
-                                );
-                                crate::ui::symbols::paint_close_icon(
-                                    ui.painter(),
-                                    cancel_rect.center(),
-                                    14.0,
-                                    Color32::WHITE,
-                                );
-                                let cancel_clicked = cancel_resp.clicked();
-                                cancel_resp.on_hover_text("Cancel (Esc)");
+                                let (cancel_rect, _) =
+                                    ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+                                let cancel_clicked =
+                                    controls::icon_button_at(ui, cancel_rect, Icon::Dismiss, 1.);
 
                                 if save_clicked || enter_save {
                                     let ov = crate::model::ItemOverride {

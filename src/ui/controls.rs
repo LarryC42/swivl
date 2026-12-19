@@ -25,6 +25,7 @@ pub enum Icon {
     Apps,
     Windows,
     Info,
+    Scan,
     Power,
     Min,
     Max,
@@ -51,6 +52,7 @@ impl Icon {
             Self::Apps => ("Available apps", "Ctrl+1", ACCENT_CYAN),
             Self::Windows => ("Running windows", "Ctrl+2", ACCENT_VIOLET),
             Self::Info => ("About Swivl and licenses", "F1", ACCENT_CYAN),
+            Self::Scan => ("Scan & Reset", "F5", ACCENT_CYAN),
             Self::Power => ("Power and session", "F12", ACCENT_RED),
             Self::Min => ("Minimize Swivl", "Ctrl+M", INK_DIM),
             Self::Max => ("Maximize Swivl", "F11", INK_DIM),
@@ -100,6 +102,9 @@ impl Icon {
                 box_at(-2., 2., 15., 12.);
                 line(vec2(-5., -8.), vec2(9., -8.));
                 line(vec2(9., -8.), vec2(9., 4.));
+            }
+            Self::Scan => {
+                crate::ui::symbols::paint_restart_icon(p, c, 22. * k, color);
             }
             Self::Info => {
                 p.circle_stroke(c, 9. * k, s);
