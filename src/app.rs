@@ -85,6 +85,7 @@ pub struct SwivlApp {
     saved_available_idx: usize,
     saved_running_idx: usize,
     scroll_to_selected: bool,
+    select_all_query: bool,
     config: UserConfig,
     available: Vec<AppEntry>,
     filtered_available: Vec<usize>,
@@ -131,6 +132,7 @@ impl SwivlApp {
             saved_available_idx: 0,
             saved_running_idx: 0,
             scroll_to_selected: false,
+            select_all_query: false,
             config,
             available: cached_available,
             filtered_available: Vec::new(),
@@ -418,6 +420,7 @@ impl SwivlApp {
         };
         self.selected_idx = if len == 0 { 0 } else { saved.min(len - 1) };
         self.scroll_to_selected = true;
+        self.select_all_query = true;
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
@@ -714,6 +717,7 @@ impl eframe::App for SwivlApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.power_modal.open = false;
             self.about_modal.open = false;
+            self.select_all_query = true;
             self.refresh_running();
         }
         // Track window position and size when not minimized so restarts & restores keep geometry
@@ -1047,15 +1051,31 @@ impl SwivlApp {
             ActiveView::Suggested => "Search suggestions",
             ActiveView::Running => "Search open windows",
         };
-        let search = ui.put(
-            field,
-            TextEdit::singleline(&mut self.query)
-                .frame(false)
-                .font(font(17.))
-                .text_color(INK)
-                .vertical_align(egui::Align::Center)
-                .hint_text(egui::RichText::new(hint).color(INK_FAINT)),
-        );
+        let mut search_output = ui
+            .allocate_new_ui(egui::UiBuilder::new().max_rect(field), |ui| {
+                TextEdit::singleline(&mut self.query)
+                    .frame(false)
+                    .font(font(17.))
+                    .text_color(INK)
+                    .vertical_align(egui::Align::Center)
+                    .hint_text(egui::RichText::new(hint).color(INK_FAINT))
+                    .show(ui)
+            })
+            .inner;
+        let search = search_output.response;
+        if self.select_all_query {
+            self.select_all_query = false;
+            if !self.query.is_empty() {
+                let len = self.query.chars().count();
+                search_output.state.cursor.set_char_range(Some(
+                    egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        egui::text::CCursor::new(len),
+                    ),
+                ));
+                search_output.state.store(ui.ctx(), search.id);
+            }
+        }
         if self.alias_editor.is_none()
             && self.rename_editor.is_none()
             && !self.power_modal.open
