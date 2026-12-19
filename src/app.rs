@@ -658,7 +658,9 @@ impl SwivlApp {
                     }
                 }
             }
-            if self.view == ActiveView::Available && ctx.input(|i| i.key_pressed(Key::Delete)) {
+            if self.view == ActiveView::Available
+                && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Delete))
+            {
                 if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
                     if let Some(item) = self.available.get(idx).cloned() {
                         let prev_row = self.selected_idx;
