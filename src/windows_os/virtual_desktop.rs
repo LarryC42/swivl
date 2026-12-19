@@ -48,6 +48,15 @@ pub fn enumerate_virtual_desktops() -> Vec<VirtualDesktopInfo> {
 }
 
 pub fn assign_window_desktops(entries: &mut [RunningEntry], desktops: &mut [VirtualDesktopInfo]) {
+    if desktops.len() == 1 && desktops[0].id == "default" {
+        desktops[0].window_count = entries.len();
+        for entry in entries.iter_mut() {
+            entry.desktop_index = Some(0);
+            entry.desktop_name = Some(desktops[0].name.clone());
+        }
+        return;
+    }
+
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let Ok(manager): Result<IVirtualDesktopManager, _> =

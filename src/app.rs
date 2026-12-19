@@ -194,6 +194,18 @@ impl SwivlApp {
             if ctx.input(|i| i.key_pressed(Key::ArrowUp)) {
                 self.selected_idx = self.selected_idx.saturating_sub(1);
             }
+            if ctx.input(|i| i.key_pressed(Key::PageDown)) {
+                self.selected_idx = (self.selected_idx + 6).min(len - 1);
+            }
+            if ctx.input(|i| i.key_pressed(Key::PageUp)) {
+                self.selected_idx = self.selected_idx.saturating_sub(6);
+            }
+            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Home)) {
+                self.selected_idx = 0;
+            }
+            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::End)) {
+                self.selected_idx = len - 1;
+            }
             if ctx.input(|i| i.key_pressed(Key::Enter))
                 && self.alias_editor.is_none()
                 && self.rename_editor.is_none()
@@ -398,6 +410,15 @@ impl SwivlApp {
                             ui.horizontal(|ui| {
                                 let title = w.custom_name.as_deref().unwrap_or(&w.title);
                                 ui.label(RichText::new(title).size(14.5).strong().color(Color32::WHITE));
+                                let exe_lower = w.exe_name.to_ascii_lowercase();
+                                if exe_lower == "powershell.exe" || exe_lower == "pwsh.exe" {
+                                    paint_badge(ui, "POWERSHELL", Color32::from_rgb(30, 55, 95), Color32::LIGHT_BLUE);
+                                } else if exe_lower == "cmd.exe"
+                                    || exe_lower == "windowsterminal.exe"
+                                    || exe_lower == "conhost.exe"
+                                {
+                                    paint_badge(ui, ">_ CONSOLE", Color32::from_rgb(35, 65, 50), Color32::LIGHT_GREEN);
+                                }
                                 if let Some(dname) = &w.desktop_name {
                                     paint_badge(ui, dname, Color32::from_rgb(50, 50, 80), Color32::LIGHT_BLUE);
                                 }

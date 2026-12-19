@@ -13,6 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO
 
 pub struct IconCache {
     textures: HashMap<String, TextureHandle>,
+    fallbacks: Vec<TextureHandle>,
     pending: HashSet<String>,
     req_tx: Sender<(String, PathBuf)>,
     res_rx: Receiver<(String, ColorImage)>,
@@ -33,6 +34,7 @@ impl IconCache {
 
         Self {
             textures: HashMap::new(),
+            fallbacks: Vec::new(),
             pending: HashSet::new(),
             req_tx,
             res_rx,
@@ -40,6 +42,32 @@ impl IconCache {
     }
 
     pub fn poll(&mut self, ctx: &Context) {
+        if self.fallbacks.is_empty() {
+            let raw_icons: [&[u8]; 9] = [
+                include_bytes!("../../app1.ico"),
+                include_bytes!("../../app2.ico"),
+                include_bytes!("../../app3.ico"),
+                include_bytes!("../../app4.ico"),
+                include_bytes!("../../app5.ico"),
+                include_bytes!("../../app6.ico"),
+                include_bytes!("../../app7.ico"),
+                include_bytes!("../../app8.ico"),
+                include_bytes!("../../app9.ico"),
+            ];
+            for (i, bytes) in raw_icons.iter().enumerate() {
+                if let Ok(img) = image::load_from_memory(bytes) {
+                    let rgba = img.into_rgba8();
+                    let size = [rgba.width() as usize, rgba.height() as usize];
+                    let color_img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                    self.fallbacks.push(ctx.load_texture(
+                        format!("fallback_app_{}", i + 1),
+                        color_img,
+                        TextureOptions::LINEAR,
+                    ));
+                }
+            }
+        }
+
         while let Ok((key, img)) = self.res_rx.try_recv() {
             let tex = ctx.load_texture(&key, img, TextureOptions::LINEAR);
             self.textures.insert(key.clone(), tex);
@@ -56,7 +84,15 @@ impl IconCache {
             self.pending.insert(key.clone());
             let _ = self.req_tx.send((key, path.to_path_buf()));
         }
-        None
+        if self.fallbacks.is_empty() {
+            None
+        } else {
+            let hash = path
+                .to_string_lossy()
+                .bytes()
+                .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+            Some(&self.fallbacks[hash % self.fallbacks.len()])
+        }
     }
 }
 
