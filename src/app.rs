@@ -1057,7 +1057,43 @@ impl SwivlApp {
                 if button(ui, Icon::Info) {
                     self.about_modal.toggle();
                 }
-                if controls::glass_button(ui, "Scan / Reset", 96., ACCENT_CYAN).clicked() {
+                let (scan_rect, scan_resp) =
+                    ui.allocate_exact_size(vec2(36., 36.), Sense::click());
+                ui.painter().rect_filled(
+                    scan_rect,
+                    9.0,
+                    if scan_resp.hovered() || self.scan_modal_open {
+                        Color32::from_rgb(28, 42, 68)
+                    } else {
+                        Color32::from_rgb(18, 24, 38)
+                    },
+                );
+                ui.painter().rect_stroke(
+                    scan_rect,
+                    9.0,
+                    egui::Stroke::new(
+                        1.0_f32,
+                        if scan_resp.hovered() || self.scan_modal_open {
+                            ACCENT_CYAN
+                        } else {
+                            Color32::from_rgba_unmultiplied(110, 145, 200, 60)
+                        },
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+                crate::ui::symbols::paint_restart_icon(
+                    ui.painter(),
+                    scan_rect.center(),
+                    17.0,
+                    if scan_resp.hovered() || self.scan_modal_open {
+                        ACCENT_CYAN
+                    } else {
+                        INK
+                    },
+                );
+                let scan_clicked = scan_resp.clicked();
+                scan_resp.on_hover_text("Scan & Reset (F5)");
+                if scan_clicked {
                     self.scan_modal_open = !self.scan_modal_open;
                 }
                 let (eye, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
