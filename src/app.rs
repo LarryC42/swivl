@@ -595,6 +595,10 @@ impl SwivlApp {
             if ctx.input(|i| i.key_pressed(Key::ArrowUp)) {
                 self.selected_idx = self.selected_idx.saturating_sub(1);
             }
+            ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, Key::ArrowUp);
+                i.consume_key(egui::Modifiers::NONE, Key::ArrowDown);
+            });
             if ctx.input(|i| i.key_pressed(Key::PageDown)) {
                 self.selected_idx = (self.selected_idx + page).min(len - 1);
             }
