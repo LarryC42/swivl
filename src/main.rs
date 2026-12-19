@@ -1,0 +1,43 @@
+#![windows_subsystem = "windows"]
+
+mod app;
+mod cache;
+mod indexer;
+mod model;
+mod ui;
+mod windows_os;
+
+use app::SwivlApp;
+
+fn load_app_icon() -> Option<egui::IconData> {
+    let bytes = include_bytes!("../sivel.ico");
+    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (width, height) = img.dimensions();
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
+}
+
+fn main() -> eframe::Result<()> {
+    env_logger::init();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([820.0, 580.0])
+        .with_title("Swivl");
+
+    if let Some(icon) = load_app_icon() {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
+
+    let options = eframe::NativeOptions {
+        viewport,
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "Swivl",
+        options,
+        Box::new(|cc| Ok(Box::new(SwivlApp::new(cc)))),
+    )
+}

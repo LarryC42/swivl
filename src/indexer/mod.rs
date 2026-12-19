@@ -1,0 +1,248 @@
+use crate::model::{AppEntry, ItemKind, UserConfig};
+use crate::windows_os::pe_inspect::is_console_executable;
+use std::collections::HashSet;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use walkdir::WalkDir;
+
+pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
+    let mut entries = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    // 1. Desktop (User & Public)
+    if let Some(desktop) = dirs::desktop_dir() {
+        scan_folder(&desktop, "Desktop", 2, &mut entries, &mut seen, cfg);
+    }
+    if let Ok(public) = env::var("PUBLIC") {
+        scan_folder(
+            &PathBuf::from(public).join("Desktop"),
+            "Public Desktop",
+            2,
+            &mut entries,
+            &mut seen,
+            cfg,
+        );
+    }
+
+    // 2. Taskbar Pinned
+    if let Some(appdata) = dirs::data_dir() {
+        let taskbar = appdata
+            .join("Microsoft")
+            .join("Internet Explorer")
+            .join("Quick Launch")
+            .join("User Pinned")
+            .join("TaskBar");
+        scan_folder(&taskbar, "Taskbar", 2, &mut entries, &mut seen, cfg);
+    }
+
+    // 3. Start Menu (User & All Users)
+    if let Some(appdata) = dirs::data_dir() {
+        let user_sm = appdata
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs");
+        scan_folder(&user_sm, "Start Menu", 4, &mut entries, &mut seen, cfg);
+    }
+    if let Ok(prog_data) = env::var("ProgramData") {
+        let common_sm = PathBuf::from(prog_data)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs");
+        scan_folder(&common_sm, "Start Menu", 4, &mut entries, &mut seen, cfg);
+    }
+
+    // 4. System & User PATH
+    if let Ok(path_var) = env::var("PATH") {
+        for dir in env::split_paths(&path_var) {
+            scan_folder(&dir, "PATH", 1, &mut entries, &mut seen, cfg);
+        }
+    }
+
+    // 5. Control Panel & Applets
+    add_control_panel_entries(&mut entries, &mut seen, cfg);
+
+    // 6. Windows+X Locations
+    add_winx_entries(&mut entries, &mut seen, cfg);
+
+    // Sort: pinned first, then alphabetical
+    entries.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+
+    entries
+}
+
+fn scan_folder(
+    dir: &Path,
+    source: &'static str,
+    max_depth: usize,
+    entries: &mut Vec<AppEntry>,
+    seen: &mut HashSet<String>,
+    cfg: &UserConfig,
+) {
+    if !dir.is_dir() {
+        return;
+    }
+
+    for entry in WalkDir::new(dir)
+        .max_depth(max_depth)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        let ext_lower = ext.to_ascii_lowercase();
+        let kind = match ext_lower.as_str() {
+            "exe" | "com" => ItemKind::Executable,
+            "cmd" => ItemKind::ScriptCmd,
+            "bat" => ItemKind::ScriptBat,
+            "ps1" => ItemKind::ScriptPs1,
+            "lnk" => ItemKind::Shortcut,
+            _ => continue,
+        };
+
+        let id = path.to_string_lossy().to_lowercase();
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Unknown")
+            .to_string();
+
+        let is_console = match kind {
+            ItemKind::Executable => is_console_executable(path),
+            ItemKind::ScriptCmd | ItemKind::ScriptBat | ItemKind::ScriptPs1 => true,
+            _ => false,
+        };
+
+        let aliases = cfg.aliases.get(&id).cloned().unwrap_or_default();
+        let pinned = cfg.pinned.contains(&id);
+
+        entries.push(AppEntry {
+            id,
+            name,
+            path: path.to_path_buf(),
+            args: None,
+            working_dir: path.parent().map(|p| p.to_path_buf()),
+            source,
+            kind,
+            is_console,
+            aliases,
+            pinned,
+        });
+    }
+}
+
+fn add_control_panel_entries(
+    entries: &mut Vec<AppEntry>,
+    seen: &mut HashSet<String>,
+    cfg: &UserConfig,
+) {
+    let sys32 = PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()))
+        .join("System32");
+
+    let control_exe = sys32.join("control.exe");
+    if control_exe.exists() {
+        let id = "cpl:control_panel".to_string();
+        if seen.insert(id.clone()) {
+            entries.push(AppEntry {
+                id: id.clone(),
+                name: "Control Panel".to_string(),
+                path: control_exe.clone(),
+                args: None,
+                working_dir: None,
+                source: "Control Panel",
+                kind: ItemKind::ControlPanel,
+                is_console: false,
+                aliases: cfg.aliases.get(&id).cloned().unwrap_or_default(),
+                pinned: cfg.pinned.contains(&id),
+            });
+        }
+    }
+
+    if let Ok(read_dir) = fs::read_dir(&sys32) {
+        for item in read_dir.flatten() {
+            let path = item.path();
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("cpl"))
+            {
+                let stem = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Applet");
+                let id = format!("cpl:{}", stem.to_lowercase());
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                entries.push(AppEntry {
+                    id: id.clone(),
+                    name: format!("Control Panel: {stem}"),
+                    path: control_exe.clone(),
+                    args: Some(path.to_string_lossy().to_string()),
+                    working_dir: None,
+                    source: "Control Panel",
+                    kind: ItemKind::ControlPanel,
+                    is_console: false,
+                    aliases: cfg.aliases.get(&id).cloned().unwrap_or_default(),
+                    pinned: cfg.pinned.contains(&id),
+                });
+            }
+        }
+    }
+}
+
+fn add_winx_entries(
+    entries: &mut Vec<AppEntry>,
+    seen: &mut HashSet<String>,
+    cfg: &UserConfig,
+) {
+    let winx_items: &[(&str, &str, &str)] = &[
+        ("winx:devmgmt", "Device Manager (Win+X)", "mmc.exe devmgmt.msc"),
+        ("winx:diskmgmt", "Disk Management (Win+X)", "mmc.exe diskmgmt.msc"),
+        ("winx:eventvwr", "Event Viewer (Win+X)", "mmc.exe eventvwr.msc"),
+        ("winx:taskmgr", "Task Manager (Win+X)", "taskmgr.exe"),
+        ("winx:compmgmt", "Computer Management (Win+X)", "mmc.exe compmgmt.msc"),
+        ("winx:settings", "Windows Settings (Win+X)", "ms-settings:"),
+        ("winx:terminal", "Windows Terminal (Win+X)", "wt.exe"),
+        ("winx:powershell", "PowerShell (Win+X)", "powershell.exe"),
+        ("winx:netconn", "Network Connections (Win+X)", "ncpa.cpl"),
+    ];
+
+    for (id, name, cmd) in winx_items {
+        let id_str = (*id).to_string();
+        if !seen.insert(id_str.clone()) {
+            continue;
+        }
+        let mut parts = cmd.splitn(2, ' ');
+        let exe = parts.next().unwrap_or(cmd);
+        let args = parts.next().map(|s| s.to_string());
+        entries.push(AppEntry {
+            id: id_str.clone(),
+            name: (*name).to_string(),
+            path: PathBuf::from(exe),
+            args,
+            working_dir: None,
+            source: "Win+X",
+            kind: ItemKind::WinXLocation,
+            is_console: exe.eq_ignore_ascii_case("powershell.exe"),
+            aliases: cfg.aliases.get(&id_str).cloned().unwrap_or_default(),
+            pinned: cfg.pinned.contains(&id_str),
+        });
+    }
+}

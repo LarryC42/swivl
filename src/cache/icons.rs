@@ -1,0 +1,140 @@
+use egui::{ColorImage, Context, TextureHandle, TextureOptions};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS,
+};
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
+
+pub struct IconCache {
+    textures: HashMap<String, TextureHandle>,
+    pending: HashSet<String>,
+    req_tx: Sender<(String, PathBuf)>,
+    res_rx: Receiver<(String, ColorImage)>,
+}
+
+impl IconCache {
+    pub fn new() -> Self {
+        let (req_tx, req_rx) = mpsc::channel::<(String, PathBuf)>();
+        let (res_tx, res_rx) = mpsc::channel::<(String, ColorImage)>();
+
+        thread::spawn(move || {
+            while let Ok((key, path)) = req_rx.recv() {
+                if let Some(img) = extract_icon_rgba(&path) {
+                    let _ = res_tx.send((key, img));
+                }
+            }
+        });
+
+        Self {
+            textures: HashMap::new(),
+            pending: HashSet::new(),
+            req_tx,
+            res_rx,
+        }
+    }
+
+    pub fn poll(&mut self, ctx: &Context) {
+        while let Ok((key, img)) = self.res_rx.try_recv() {
+            let tex = ctx.load_texture(&key, img, TextureOptions::LINEAR);
+            self.textures.insert(key.clone(), tex);
+            self.pending.remove(&key);
+        }
+    }
+
+    pub fn get_or_request(&mut self, path: &Path) -> Option<&TextureHandle> {
+        let key = path.to_string_lossy().to_lowercase();
+        if let Some(tex) = self.textures.get(&key) {
+            return Some(tex);
+        }
+        if !self.pending.contains(&key) {
+            self.pending.insert(key.clone());
+            let _ = self.req_tx.send((key, path.to_path_buf()));
+        }
+        None
+    }
+}
+
+fn extract_icon_rgba(path: &Path) -> Option<ColorImage> {
+    let wide: Vec<u16> = path
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let mut shfi = SHFILEINFOW::default();
+        let res = SHGetFileInfoW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            FILE_ATTRIBUTE_NORMAL,
+            Some(&mut shfi),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        if res == 0 || shfi.hIcon.is_invalid() {
+            return None;
+        }
+
+        let hicon = shfi.hIcon;
+        let mut icon_info = ICONINFO::default();
+        if GetIconInfo(hicon, &mut icon_info).is_err() {
+            let _ = DestroyIcon(hicon);
+            return None;
+        }
+
+        let size = 32usize;
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size as i32,
+                biHeight: -(size as i32), // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut pixels = vec![0u8; size * size * 4];
+        let hdc = CreateCompatibleDC(None);
+        let ok = if !icon_info.hbmColor.is_invalid() {
+            GetDIBits(
+                hdc,
+                icon_info.hbmColor,
+                0,
+                size as u32,
+                Some(pixels.as_mut_ptr() as *mut std::ffi::c_void),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            ) != 0
+        } else {
+            false
+        };
+
+        let _ = DeleteDC(hdc);
+        if !icon_info.hbmColor.is_invalid() {
+            let _ = DeleteObject(icon_info.hbmColor.into());
+        }
+        if !icon_info.hbmMask.is_invalid() {
+            let _ = DeleteObject(icon_info.hbmMask.into());
+        }
+        let _ = DestroyIcon(hicon);
+
+        if !ok {
+            return None;
+        }
+
+        // Convert BGRA -> RGBA
+        for chunk in pixels.chunks_exact_mut(4) {
+            chunk.swap(0, 2);
+        }
+
+        Some(ColorImage::from_rgba_unmultiplied([size, size], &pixels))
+    }
+}
