@@ -1,8 +1,8 @@
-use crate::model::{sort_available_entries, AppEntry, ItemKind, UserConfig};
+use crate::model::{sort_available_entries, source_priority, AppEntry, ItemKind, UserConfig};
 use crate::windows_os::lnk::read_lnk;
 use crate::windows_os::version::file_info;
 use crate::windows_os::pe_inspect::is_console_executable;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -184,6 +184,59 @@ pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<Ap
     })
 }
 
+fn merge_or_insert(
+    entries: &mut Vec<AppEntry>,
+    by_id: &mut HashMap<String, usize>,
+    new_entry: AppEntry,
+) {
+    if let Some(&idx) = by_id.get(&new_entry.id) {
+        let existing = &mut entries[idx];
+        // Keep the richer source (lower source_priority)
+        if source_priority(&new_entry.source) < source_priority(&existing.source) {
+            existing.source = new_entry.source;
+        }
+        // Combine description if missing
+        if existing.description.is_empty() && !new_entry.description.is_empty() {
+            existing.description = new_entry.description;
+        }
+        // Prefer a more descriptive name (e.g. from Start Menu .lnk over raw exe stem)
+        if new_entry.name.len() > existing.name.len() {
+            existing.name = new_entry.name;
+        }
+        if existing.working_dir.is_none() {
+            existing.working_dir = new_entry.working_dir;
+        }
+    } else {
+        let idx = entries.len();
+        by_id.insert(new_entry.id.clone(), idx);
+        entries.push(new_entry);
+    }
+}
+
+fn scan_folder_merged(
+    dir: &Path,
+    source: &'static str,
+    max_depth: usize,
+    entries: &mut Vec<AppEntry>,
+    by_id: &mut HashMap<String, usize>,
+    cfg: &UserConfig,
+) {
+    if !dir.is_dir() {
+        return;
+    }
+    for entry in WalkDir::new(dir)
+        .max_depth(max_depth)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        if let Some(app_entry) = entry_from_path(entry.path(), source, cfg) {
+            merge_or_insert(entries, by_id, app_entry);
+        }
+    }
+}
+
+#[allow(dead_code)]
 fn scan_folder(
     dir: &Path,
     source: &'static str,

@@ -107,6 +107,7 @@ pub struct SwivlApp {
     alias_editor: Option<(String, String)>,  // (app_id, input)
     rename_editor: Option<(String, String)>, // (exe_or_hwnd_key, input)
     item_editor: Option<(String, String, String, String)>, // (id, name, desc, args)
+    scan_modal_open: bool,
     deck_apps: FocusList,
     deck_windows: FocusList,
     deck_height: f32,
@@ -158,6 +159,7 @@ impl SwivlApp {
             alias_editor: None,
             rename_editor: None,
             item_editor: None,
+            scan_modal_open: false,
             deck_apps: FocusList::default(),
             deck_windows: FocusList::default(),
             deck_height: 480.,
@@ -463,6 +465,9 @@ impl SwivlApp {
                 self.index_rx = Some(start_index(&self.config));
             }
         }
+        if ctx.input(|i| i.key_pressed(Key::F5)) {
+            self.scan_modal_open = !self.scan_modal_open;
+        }
         if ctx.input(|i| i.key_pressed(Key::F11)) {
             controls::maximize(ctx);
         }
@@ -472,6 +477,7 @@ impl SwivlApp {
         if self.alias_editor.is_some()
             || self.rename_editor.is_some()
             || self.item_editor.is_some()
+            || self.scan_modal_open
         {
             return;
         }
@@ -984,6 +990,7 @@ impl eframe::App for SwivlApp {
         }
 
         self.show_editors(ctx);
+        self.show_scan_modal(ctx);
         self.about_modal.show(
             ctx,
             self.available.len(),
@@ -1619,6 +1626,69 @@ impl SwivlApp {
             self.rename_editor = Some(pair);
         }
         focus_tint
+    }
+
+    fn show_scan_modal(&mut self, ctx: &egui::Context) {
+        if !self.scan_modal_open {
+            return;
+        }
+        let mut close = false;
+        egui::Window::new("Scan & Reset")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_min_width(340.0);
+                if ui
+                    .checkbox(&mut self.config.auto_scan, "Auto-scan on startup")
+                    .changed()
+                {
+                    save_config(&self.config);
+                }
+                ui.separator();
+                ui.label("Include sources when refreshing:");
+                let mut src_changed = false;
+                src_changed |= ui
+                    .checkbox(&mut self.config.scan_sources.taskbar, "Taskbar")
+                    .changed();
+                src_changed |= ui
+                    .checkbox(&mut self.config.scan_sources.pinned_start, "Pinned Start Menu")
+                    .changed();
+                src_changed |= ui
+                    .checkbox(&mut self.config.scan_sources.desktop, "Desktop")
+                    .changed();
+                src_changed |= ui
+                    .checkbox(&mut self.config.scan_sources.start_menu, "Start Menu")
+                    .changed();
+                src_changed |= ui
+                    .checkbox(&mut self.config.scan_sources.winx_cpl, "Win+X & Control Panel")
+                    .changed();
+                src_changed |= ui
+                    .checkbox(&mut self.config.scan_sources.path, "PATH")
+                    .changed();
+                if src_changed {
+                    save_config(&self.config);
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Refresh Scan Now").clicked() {
+                        if self.index_rx.is_none() {
+                            self.index_rx = Some(start_index(&self.config));
+                        }
+                        close = true;
+                    }
+                    if ui.button("Clear All / Reset").clicked() {
+                        self.reset_all();
+                        close = true;
+                    }
+                    if ui.button("Close").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.scan_modal_open = false;
+        }
     }
 
     fn show_editors(&mut self, ctx: &egui::Context) {

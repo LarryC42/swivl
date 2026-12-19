@@ -132,6 +132,29 @@ pub struct ItemOverride {
     pub args: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScanSources {
+    pub taskbar: bool,
+    pub pinned_start: bool,
+    pub desktop: bool,
+    pub start_menu: bool,
+    pub winx_cpl: bool,
+    pub path: bool,
+}
+
+impl Default for ScanSources {
+    fn default() -> Self {
+        Self {
+            taskbar: true,
+            pinned_start: true,
+            desktop: true,
+            start_menu: true,
+            winx_cpl: true,
+            path: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserConfig {
     pub aliases: HashMap<String, Vec<String>>,
@@ -145,6 +168,8 @@ pub struct UserConfig {
     pub custom_items: Vec<PathBuf>,
     #[serde(default = "default_true")]
     pub auto_scan: bool,
+    #[serde(default)]
+    pub scan_sources: ScanSources,
     #[serde(default)]
     pub item_overrides: HashMap<String, ItemOverride>,
     /// Ids of apps kept out of the Apps list.
