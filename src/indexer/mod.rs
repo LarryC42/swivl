@@ -268,105 +268,11 @@ fn scan_folder(
         .into_iter()
         .filter_map(|e| e.ok())
     {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        let ext_lower = ext.to_ascii_lowercase();
-        let mut comment = None;
-        let (resolved_path, args, working_dir, kind) = if ext_lower == "lnk" {
-            let info = read_lnk(path).unwrap_or_default();
-            comment = info.comment;
-            if let Some(target) = info.target {
-                let target_ext = target
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| e.to_ascii_lowercase())
-                    .unwrap_or_default();
-                let k = match target_ext.as_str() {
-                    "exe" | "com" => ItemKind::Executable,
-                    "cmd" => ItemKind::ScriptCmd,
-                    "bat" => ItemKind::ScriptBat,
-                    "ps1" => ItemKind::ScriptPs1,
-                    _ => ItemKind::Shortcut,
-                };
-                (target, info.args, info.working_dir, k)
-            } else {
-                (
-                    path.to_path_buf(),
-                    None,
-                    path.parent().map(|p| p.to_path_buf()),
-                    ItemKind::Shortcut,
-                )
+        if let Some(app_entry) = entry_from_path(entry.path(), source, cfg) {
+            if seen.insert(app_entry.id.clone()) {
+                entries.push(app_entry);
             }
-        } else {
-            let k = match ext_lower.as_str() {
-                "exe" | "com" => ItemKind::Executable,
-                "cmd" => ItemKind::ScriptCmd,
-                "bat" => ItemKind::ScriptBat,
-                "ps1" => ItemKind::ScriptPs1,
-                _ => continue,
-            };
-            (path.to_path_buf(), None, path.parent().map(|p| p.to_path_buf()), k)
-        };
-
-        let norm_args = args.as_deref().unwrap_or("").trim().to_ascii_lowercase();
-        let id = format!("{}|{}", resolved_path.to_string_lossy().to_lowercase(), norm_args);
-        if !seen.insert(id.clone()) {
-            continue;
         }
-
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Unknown")
-            .to_string();
-
-        let is_console = match kind {
-            ItemKind::Executable => is_console_executable(&resolved_path),
-            ItemKind::ScriptCmd | ItemKind::ScriptBat | ItemKind::ScriptPs1 => true,
-            _ => false,
-        };
-
-        let aliases = cfg.aliases.get(&id).cloned().unwrap_or_default();
-        let pinned = cfg.pinned.contains(&id);
-
-        // A Store alias is an empty stub; describe the app it starts instead.
-        let alias = (kind == ItemKind::Executable)
-            .then(|| crate::windows_os::appalias::resolve(&resolved_path))
-            .flatten();
-        let description = match &alias {
-            Some(alias) => {
-                let info = file_info(&alias.target).unwrap_or_default();
-                [
-                    info.product,
-                    crate::windows_os::appalias::display_name(alias).unwrap_or_default(),
-                    info.description,
-                ]
-                .into_iter()
-                .find(|c| !same_words(c, &name))
-                .unwrap_or_default()
-            }
-            None => describe(&name, comment, &resolved_path, kind),
-        };
-        entries.push(AppEntry {
-            id,
-            name,
-            description,
-            path: resolved_path,
-            args,
-            working_dir,
-            source: source.to_string(),
-            kind,
-            is_console,
-            aliases,
-            pinned,
-            use_count: 0,
-            last_used: 0,
-        });
     }
 }
 
