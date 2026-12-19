@@ -1,10 +1,13 @@
 use crate::cache::icons::IconCache;
-use crate::cache::storage::{load_config, save_config};
+use crate::cache::storage::{load_config, load_index_cache, save_config, save_index_cache};
 use crate::indexer::build_available_index;
 use crate::model::{ActiveView, AppEntry, RunningEntry, UserConfig, VirtualDesktopInfo};
 use crate::ui::about_modal::AboutModalState;
 use crate::ui::card::{paint_badge, paint_icon, show_3d_card, CARD_HEIGHT};
 use crate::ui::power_modal::PowerModalState;
+use crate::ui::symbols::{
+    paint_3d_spinner, paint_close_icon, paint_power_icon, paint_search_icon, paint_sparkle_icon,
+};
 use crate::ui::theme::{
     apply_swivl_theme, paint_3d_pill, paint_ambient_3d_backdrop, ACCENT_BLUE, ACCENT_CYAN,
     ACCENT_GOLD, ACCENT_RED, ACCENT_VIOLET,
@@ -47,10 +50,12 @@ impl SwivlApp {
         apply_swivl_theme(&cc.egui_ctx);
 
         let config = load_config();
+        let cached_available = load_index_cache(&config);
         let cfg_clone = config.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let items = build_available_index(&cfg_clone);
+            save_index_cache(&items);
             let _ = tx.send(items);
         });
 
@@ -60,7 +65,7 @@ impl SwivlApp {
             selected_idx: 0,
             scroll_to_selected: false,
             config,
-            available: Vec::new(),
+            available: cached_available,
             filtered_available: Vec::new(),
             running: Vec::new(),
             filtered_running: Vec::new(),
@@ -260,6 +265,9 @@ impl eframe::App for SwivlApp {
                 self.available = items;
                 self.index_rx = None;
                 self.refilter();
+            } else {
+                // Animate the 3D scanning spinner smoothly while indexing
+                ctx.request_repaint();
             }
         }
         self.icons.poll(ctx);
@@ -285,10 +293,19 @@ impl eframe::App for SwivlApp {
                             .strong()
                             .color(Color32::WHITE),
                     );
+                    if self.index_rx.is_some() && !self.available.is_empty() {
+                        let (spin_rect, _) =
+                            ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                        paint_3d_spinner(ui.painter(), spin_rect.center(), 7.5, time);
+                    }
                     ui.add_space(10.0);
 
                     // 3D Segmented View Switcher
-                    let avail_label = format!("Available ({}) [Tab]", self.filtered_available.len());
+                    let avail_label = if self.index_rx.is_some() && self.available.is_empty() {
+                        "Available (Scanning...) [Tab]".to_string()
+                    } else {
+                        format!("Available ({}) [Tab]", self.filtered_available.len())
+                    };
                     if top_3d_tab(ui, &avail_label, self.view == ActiveView::Available, ACCENT_CYAN) {
                         self.view = ActiveView::Available;
                         self.selected_idx = 0;
@@ -302,21 +319,23 @@ impl eframe::App for SwivlApp {
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if top_3d_action_btn(
+                        if top_3d_icon_btn(
                             ui,
-                            "⏻ Power [F12]",
+                            "Power [F12]",
                             Color32::from_rgb(135, 36, 46),
                             ACCENT_RED,
+                            |p, c| paint_power_icon(p, c, 14.0, Color32::WHITE),
                         ) {
                             self.about_modal.open = false;
                             self.power_modal.toggle();
                         }
                         ui.add_space(6.0);
-                        if top_3d_action_btn(
+                        if top_3d_icon_btn(
                             ui,
-                            "✦ About",
+                            "About",
                             Color32::from_rgb(28, 38, 64),
                             ACCENT_BLUE,
+                            |p, c| paint_sparkle_icon(p, c, 14.0, ACCENT_CYAN),
                         ) {
                             self.power_modal.open = false;
                             self.about_modal.toggle();
@@ -338,9 +357,11 @@ impl eframe::App for SwivlApp {
                     .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("⌕").size(16.0).color(ACCENT_CYAN));
+                            let (icon_rect, _) =
+                                ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                            paint_search_icon(ui.painter(), icon_rect.center(), 17.0, ACCENT_CYAN);
                             let search_w = (ui.available_width()
-                                - if self.query.is_empty() { 4.0 } else { 32.0 })
+                                - if self.query.is_empty() { 4.0 } else { 28.0 })
                             .max(80.0);
                             let search_resp = ui.add_sized(
                                 [search_w, 26.0],
@@ -361,8 +382,22 @@ impl eframe::App for SwivlApp {
                             if search_resp.changed() {
                                 self.refilter();
                             }
-                            if !self.query.is_empty() && ui.small_button("×").clicked() {
-                                clear_query = true;
+                            if !self.query.is_empty() {
+                                let (x_rect, x_resp) =
+                                    ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                                paint_close_icon(
+                                    ui.painter(),
+                                    x_rect.center(),
+                                    13.0,
+                                    if x_resp.hovered() {
+                                        Color32::WHITE
+                                    } else {
+                                        Color32::from_rgb(155, 170, 200)
+                                    },
+                                );
+                                if x_resp.clicked() {
+                                    clear_query = true;
+                                }
                             }
                         });
                     });
@@ -375,7 +410,7 @@ impl eframe::App for SwivlApp {
                 ui.add_space(10.0);
 
                 match self.view {
-                    ActiveView::Available => self.show_available(ui),
+                    ActiveView::Available => self.show_available(ui, time),
                     ActiveView::Running => self.show_running(ui),
                 }
             });
@@ -392,7 +427,29 @@ impl eframe::App for SwivlApp {
 }
 
 impl SwivlApp {
-    fn show_available(&mut self, ui: &mut Ui) {
+    fn show_available(&mut self, ui: &mut Ui, time: f64) {
+        if self.available.is_empty() && self.index_rx.is_some() {
+            let avail = ui.available_size();
+            let (rect, _) = ui.allocate_exact_size(avail, Sense::hover());
+            let center = rect.center() - Vec2::new(0.0, 24.0);
+            paint_3d_spinner(ui.painter(), center, 38.0, time);
+            ui.painter().text(
+                center + Vec2::new(0.0, 62.0),
+                Align2::CENTER_CENTER,
+                "Scanning applications, scripts & applets...",
+                FontId::proportional(14.0),
+                Color32::from_rgb(185, 205, 235),
+            );
+            ui.painter().text(
+                center + Vec2::new(0.0, 84.0),
+                Align2::CENTER_CENTER,
+                "Results will be cached for instant startup next time",
+                FontId::proportional(11.5),
+                Color32::from_rgb(125, 145, 180),
+            );
+            return;
+        }
+
         let total = self.filtered_available.len();
         let mut pin_toggle: Option<String> = None;
         let mut open_alias: Option<String> = None;
@@ -430,7 +487,7 @@ impl SwivlApp {
                             if item.pinned {
                                 paint_badge(
                                     ui,
-                                    "★ PINNED",
+                                    "PINNED",
                                     Color32::from_rgb(65, 50, 20),
                                     ACCENT_GOLD,
                                 );
@@ -739,15 +796,23 @@ fn top_3d_tab(ui: &mut Ui, label: &str, active: bool, accent: Color32) -> bool {
     resp.clicked()
 }
 
-fn top_3d_action_btn(ui: &mut Ui, label: &str, base: Color32, border: Color32) -> bool {
-    let text_w = (label.len() as f32 * 7.4 + 22.0).max(76.0);
+fn top_3d_icon_btn(
+    ui: &mut Ui,
+    label: &str,
+    base: Color32,
+    border: Color32,
+    paint_icon_fn: impl FnOnce(&egui::Painter, Pos2),
+) -> bool {
+    let text_w = (label.len() as f32 * 7.2 + 38.0).max(88.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(text_w, 30.0), Sense::click());
     let hovered = resp.hovered();
     let draw_rect = rect.translate(Vec2::new(0.0, if hovered { -1.0 } else { 0.0 }));
     paint_3d_pill(ui.painter(), draw_rect, base, border, hovered, 9.0);
+    let icon_c = Pos2::new(draw_rect.left() + 16.0, draw_rect.center().y);
+    paint_icon_fn(ui.painter(), icon_c);
     ui.painter().text(
-        draw_rect.center(),
-        Align2::CENTER_CENTER,
+        Pos2::new(draw_rect.left() + 28.0, draw_rect.center().y),
+        Align2::LEFT_CENTER,
         label,
         FontId::proportional(12.0),
         Color32::WHITE,

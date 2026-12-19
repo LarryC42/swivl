@@ -203,7 +203,7 @@ impl AboutModalState {
                             ui.horizontal(|ui| {
                                 let copied = time < self.copied_until;
                                 let copy_label = if copied {
-                                    "✓ Diagnostics Copied"
+                                    "Copied!"
                                 } else {
                                     "Copy Diagnostics"
                                 };

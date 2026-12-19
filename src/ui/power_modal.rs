@@ -1,3 +1,4 @@
+use crate::ui::symbols::{paint_power_icon, paint_restart_icon, paint_signout_icon};
 use crate::ui::theme::{paint_3d_pill, ACCENT_CYAN, ACCENT_RED};
 use crate::windows_os::power::{execute_power_action, PowerAction};
 use egui::{Align2, Color32, CornerRadius, FontId, Key, Order, Pos2, RichText, Sense, Stroke, Ui, Vec2};
@@ -27,21 +28,19 @@ impl PowerModalState {
         }
     }
 
-    fn options(&self) -> Vec<(&'static str, &'static str, PowerAction, Color32)> {
+    fn options(&self) -> Vec<(&'static str, PowerAction, Color32)> {
         let mut opts = vec![
-            ("⏻", "Shut down", PowerAction::Shutdown, Color32::from_rgb(175, 48, 56)),
-            ("↻", "Restart", PowerAction::Restart, Color32::from_rgb(44, 102, 198)),
-            ("↪", "Sign out", PowerAction::SignOut, Color32::from_rgb(66, 78, 106)),
+            ("Shut down", PowerAction::Shutdown, Color32::from_rgb(175, 48, 56)),
+            ("Restart", PowerAction::Restart, Color32::from_rgb(44, 102, 198)),
+            ("Sign out", PowerAction::SignOut, Color32::from_rgb(66, 78, 106)),
         ];
         if self.has_pending_update {
             opts.push((
-                "⏻",
                 "Update and shut down",
                 PowerAction::UpdateAndShutdown,
                 Color32::from_rgb(192, 104, 34),
             ));
             opts.push((
-                "↻",
                 "Update and restart",
                 PowerAction::UpdateAndRestart,
                 Color32::from_rgb(196, 126, 36),
@@ -68,7 +67,7 @@ impl PowerModalState {
             self.selected = (self.selected + 1).min(count.saturating_sub(1));
         }
         if ctx.input(|i| i.key_pressed(Key::Enter)) {
-            let action = opts[self.selected].2;
+            let action = opts[self.selected].1;
             self.trigger(action);
         }
 
@@ -119,14 +118,14 @@ impl PowerModalState {
                         );
                         ui.add_space(12.0);
 
-                        for (idx, (glyph, label, action, fill)) in opts.iter().enumerate() {
+                        for (idx, (label, action, fill)) in opts.iter().enumerate() {
                             if idx == 3 {
                                 ui.add_space(4.0);
                                 ui.separator();
                                 ui.add_space(4.0);
                             }
                             let is_selected = idx == self.selected;
-                            if power_3d_button(ui, glyph, label, *fill, is_selected) {
+                            if power_3d_button(ui, *action, label, *fill, is_selected) {
                                 self.selected = idx;
                                 self.trigger(*action);
                             }
@@ -178,7 +177,7 @@ impl PowerModalState {
 
 fn power_3d_button(
     ui: &mut Ui,
-    glyph: &str,
+    action: PowerAction,
     label: &str,
     fill: Color32,
     selected: bool,
@@ -207,13 +206,18 @@ fn power_3d_button(
 
     paint_3d_pill(ui.painter(), draw_rect, fill, border, elevated, 10.0);
 
-    ui.painter().text(
-        Pos2::new(draw_rect.left() + 18.0, draw_rect.center().y),
-        Align2::LEFT_CENTER,
-        glyph,
-        FontId::proportional(16.0),
-        Color32::WHITE,
-    );
+    let icon_center = Pos2::new(draw_rect.left() + 24.0, draw_rect.center().y);
+    match action {
+        PowerAction::Shutdown | PowerAction::UpdateAndShutdown => {
+            paint_power_icon(ui.painter(), icon_center, 17.0, Color32::WHITE);
+        }
+        PowerAction::Restart | PowerAction::UpdateAndRestart => {
+            paint_restart_icon(ui.painter(), icon_center, 17.0, Color32::WHITE);
+        }
+        PowerAction::SignOut => {
+            paint_signout_icon(ui.painter(), icon_center, 17.0, Color32::WHITE);
+        }
+    }
     ui.painter().text(
         draw_rect.center(),
         Align2::CENTER_CENTER,

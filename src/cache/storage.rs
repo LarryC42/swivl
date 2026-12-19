@@ -1,9 +1,13 @@
-use crate::model::UserConfig;
+use crate::model::{AppEntry, UserConfig};
 use std::fs;
 use std::path::PathBuf;
 
 fn config_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("swivl").join("config.json"))
+}
+
+fn index_cache_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("swivl").join("index_cache.json"))
 }
 
 pub fn load_config() -> UserConfig {
@@ -24,6 +28,38 @@ pub fn save_config(cfg: &UserConfig) {
         let _ = fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_string_pretty(cfg) {
+        let _ = fs::write(&path, json);
+    }
+}
+
+pub fn load_index_cache(cfg: &UserConfig) -> Vec<AppEntry> {
+    let Some(path) = index_cache_path() else {
+        return Vec::new();
+    };
+    let Ok(data) = fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let mut items: Vec<AppEntry> = serde_json::from_str(&data).unwrap_or_default();
+    for item in &mut items {
+        item.aliases = cfg.aliases.get(&item.id).cloned().unwrap_or_default();
+        item.pinned = cfg.pinned.contains(&item.id);
+    }
+    items.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    items
+}
+
+pub fn save_index_cache(items: &[AppEntry]) {
+    let Some(path) = index_cache_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string(items) {
         let _ = fs::write(&path, json);
     }
 }

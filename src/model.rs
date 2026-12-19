@@ -32,14 +32,14 @@ impl ItemKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppEntry {
     pub id: String,
     pub name: String,
     pub path: PathBuf,
     pub args: Option<String>,
     pub working_dir: Option<PathBuf>,
-    pub source: &'static str,
+    pub source: String,
     pub kind: ItemKind,
     pub is_console: bool,
     pub aliases: Vec<String>,
