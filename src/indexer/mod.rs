@@ -152,6 +152,10 @@ pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<Ap
         )
     };
 
+    if !resolved_path.to_string_lossy().starts_with("ms-settings:") && !resolved_path.exists() {
+        return None;
+    }
+
     let canon_path = std::fs::canonicalize(&resolved_path).unwrap_or_else(|_| resolved_path.clone());
     let canon_str = canon_path.to_string_lossy();
     let canon_clean = canon_str.strip_prefix("\\\\?\\").unwrap_or(&canon_str);
