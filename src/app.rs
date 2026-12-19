@@ -1922,6 +1922,14 @@ impl SwivlApp {
                                     save_config(&self.config);
                                     save_index_cache(&self.available);
                                     self.refilter();
+                                    if let Some(pos) = self
+                                        .filtered_available
+                                        .iter()
+                                        .position(|&i| self.available[i].id == id)
+                                    {
+                                        self.selected_idx = pos;
+                                        self.scroll_to_selected = true;
+                                    }
                                     keep = false;
                                 }
                                 if cancel_clicked {
