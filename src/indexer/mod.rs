@@ -175,6 +175,15 @@ fn scan_folder(
             _ => false,
         };
 
+        if is_console
+            && resolved_path
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .starts_with("c:\\windows\\")
+        {
+            continue;
+        }
+
         let aliases = cfg.aliases.get(&id).cloned().unwrap_or_default();
         let pinned = cfg.pinned.contains(&id);
 
