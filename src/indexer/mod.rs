@@ -176,10 +176,11 @@ fn scan_folder(
         };
 
         if is_console
-            && resolved_path
-                .to_string_lossy()
-                .to_ascii_lowercase()
-                .starts_with("c:\\windows\\")
+            && (source == "PATH"
+                || resolved_path
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .starts_with("c:\\windows\\"))
         {
             continue;
         }
