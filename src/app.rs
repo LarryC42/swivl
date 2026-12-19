@@ -2,12 +2,20 @@ use crate::cache::icons::IconCache;
 use crate::cache::storage::{load_config, save_config};
 use crate::indexer::build_available_index;
 use crate::model::{ActiveView, AppEntry, RunningEntry, UserConfig, VirtualDesktopInfo};
-use crate::ui::card::{card_frame, paint_badge, paint_icon, CARD_HEIGHT};
+use crate::ui::about_modal::AboutModalState;
+use crate::ui::card::{paint_badge, paint_icon, show_3d_card, CARD_HEIGHT};
 use crate::ui::power_modal::PowerModalState;
+use crate::ui::theme::{
+    apply_swivl_theme, paint_3d_pill, paint_ambient_3d_backdrop, ACCENT_BLUE, ACCENT_CYAN,
+    ACCENT_GOLD, ACCENT_RED, ACCENT_VIOLET,
+};
 use crate::windows_os::power::has_pending_windows_update;
 use crate::windows_os::tasks::{close_window, enumerate_running_windows, focus_window};
 use crate::windows_os::virtual_desktop::{assign_window_desktops, enumerate_virtual_desktops};
-use egui::{Color32, Key, RichText, ScrollArea, TextEdit};
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Key, Pos2, Rect, RichText, ScrollArea, Sense, Stroke,
+    TextEdit, Ui, Vec2,
+};
 use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
 use std::process::Command;
@@ -18,6 +26,7 @@ pub struct SwivlApp {
     view: ActiveView,
     query: String,
     selected_idx: usize,
+    scroll_to_selected: bool,
     config: UserConfig,
     available: Vec<AppEntry>,
     filtered_available: Vec<usize>,
@@ -26,16 +35,17 @@ pub struct SwivlApp {
     desktops: Vec<VirtualDesktopInfo>,
     icons: IconCache,
     power_modal: PowerModalState,
+    about_modal: AboutModalState,
     index_rx: Option<Receiver<Vec<AppEntry>>>,
     matcher: SkimMatcherV2,
-    alias_editor: Option<(String, String)>,   // (app_id, input)
-    rename_editor: Option<(String, String)>,  // (exe_or_hwnd_key, input)
-    about_open: bool,
-    about_icon: Option<egui::TextureHandle>,
+    alias_editor: Option<(String, String)>,  // (app_id, input)
+    rename_editor: Option<(String, String)>, // (exe_or_hwnd_key, input)
 }
 
 impl SwivlApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        apply_swivl_theme(&cc.egui_ctx);
+
         let config = load_config();
         let cfg_clone = config.clone();
         let (tx, rx) = mpsc::channel();
@@ -48,6 +58,7 @@ impl SwivlApp {
             view: ActiveView::Available,
             query: String::new(),
             selected_idx: 0,
+            scroll_to_selected: false,
             config,
             available: Vec::new(),
             filtered_available: Vec::new(),
@@ -56,12 +67,11 @@ impl SwivlApp {
             desktops: Vec::new(),
             icons: IconCache::new(),
             power_modal: PowerModalState::new(has_pending_windows_update()),
+            about_modal: AboutModalState::new(),
             index_rx: Some(rx),
             matcher: SkimMatcherV2::default(),
             alias_editor: None,
             rename_editor: None,
-            about_open: false,
-            about_icon: None,
         };
         app.refresh_running();
         app
@@ -115,10 +125,11 @@ impl SwivlApp {
                 .collect();
         }
         self.selected_idx = 0;
+        self.scroll_to_selected = true;
     }
 
-    fn launch_selected_available(&self) {
-        let Some(&idx) = self.filtered_available.get(self.selected_idx) else {
+    fn launch_available_by_filtered_idx(&self, filtered_idx: usize) {
+        let Some(&idx) = self.filtered_available.get(filtered_idx) else {
             return;
         };
         let Some(item) = self.available.get(idx) else {
@@ -162,12 +173,16 @@ impl SwivlApp {
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.key_pressed(Key::F12)) {
+            self.about_modal.open = false;
             self.power_modal.toggle();
         }
         if self.power_modal.open {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 self.power_modal.open = false;
             }
+            return;
+        }
+        if self.about_modal.open {
             return;
         }
 
@@ -180,6 +195,7 @@ impl SwivlApp {
                 ActiveView::Running => ActiveView::Available,
             };
             self.selected_idx = 0;
+            self.scroll_to_selected = true;
         }
 
         let len = match self.view {
@@ -188,6 +204,7 @@ impl SwivlApp {
         };
 
         if len > 0 {
+            let prev = self.selected_idx;
             if ctx.input(|i| i.key_pressed(Key::ArrowDown)) {
                 self.selected_idx = (self.selected_idx + 1).min(len - 1);
             }
@@ -206,12 +223,16 @@ impl SwivlApp {
             if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::End)) {
                 self.selected_idx = len - 1;
             }
+            if self.selected_idx != prev {
+                self.scroll_to_selected = true;
+            }
+
             if ctx.input(|i| i.key_pressed(Key::Enter))
                 && self.alias_editor.is_none()
                 && self.rename_editor.is_none()
             {
                 match self.view {
-                    ActiveView::Available => self.launch_selected_available(),
+                    ActiveView::Available => self.launch_available_by_filtered_idx(self.selected_idx),
                     ActiveView::Running => {
                         if let Some(&idx) = self.filtered_running.get(self.selected_idx) {
                             if let Some(w) = self.running.get(idx) {
@@ -244,205 +265,372 @@ impl eframe::App for SwivlApp {
         self.icons.poll(ctx);
         self.handle_keys(ctx);
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            // Top Bar
-            ui.horizontal(|ui| {
-                ui.heading(RichText::new("Swivl").strong().color(Color32::WHITE));
-                ui.add_space(8.0);
+        let time = ctx.input(|i| i.time);
+        let screen = ctx.screen_rect();
+        // Paint the 3D ambient obsidian stage behind the entire UI
+        paint_ambient_3d_backdrop(&ctx.layer_painter(egui::LayerId::background()), screen, time);
 
-                if ui
-                    .selectable_label(self.view == ActiveView::Available, "Available (Tab)")
-                    .clicked()
-                {
-                    self.view = ActiveView::Available;
-                    self.selected_idx = 0;
-                }
-                if ui
-                    .selectable_label(self.view == ActiveView::Running, "Running (Tab)")
-                    .clicked()
-                {
-                    self.view = ActiveView::Running;
-                    self.refresh_running();
-                }
+        let panel_frame = egui::Frame::new()
+            .fill(Color32::TRANSPARENT)
+            .inner_margin(egui::Margin::symmetric(16, 12));
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(RichText::new("Power [F12]").color(Color32::from_rgb(255, 130, 130)))
-                        .clicked()
-                    {
-                        self.power_modal.toggle();
+        egui::CentralPanel::default()
+            .frame(panel_frame)
+            .show(ctx, |ui| {
+                // Sculpted 3D Top Bar
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new("SWIVL")
+                            .size(20.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    );
+                    ui.add_space(10.0);
+
+                    // 3D Segmented View Switcher
+                    let avail_label = format!("Available ({}) [Tab]", self.filtered_available.len());
+                    if top_3d_tab(ui, &avail_label, self.view == ActiveView::Available, ACCENT_CYAN) {
+                        self.view = ActiveView::Available;
+                        self.selected_idx = 0;
+                        self.scroll_to_selected = true;
                     }
-                    if ui.button("About").clicked() {
-                        self.about_open = !self.about_open;
+                    ui.add_space(4.0);
+                    let run_label = format!("Running ({}) [Tab]", self.filtered_running.len());
+                    if top_3d_tab(ui, &run_label, self.view == ActiveView::Running, ACCENT_VIOLET) {
+                        self.view = ActiveView::Running;
+                        self.refresh_running();
                     }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if top_3d_action_btn(
+                            ui,
+                            "⏻ Power [F12]",
+                            Color32::from_rgb(135, 36, 46),
+                            ACCENT_RED,
+                        ) {
+                            self.about_modal.open = false;
+                            self.power_modal.toggle();
+                        }
+                        ui.add_space(6.0);
+                        if top_3d_action_btn(
+                            ui,
+                            "✦ About",
+                            Color32::from_rgb(28, 38, 64),
+                            ACCENT_BLUE,
+                        ) {
+                            self.power_modal.open = false;
+                            self.about_modal.toggle();
+                        }
+                    });
                 });
+
+                ui.add_space(10.0);
+
+                // Sculpted 3D Recessed Search Bar
+                let mut clear_query = false;
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(12, 16, 28))
+                    .stroke(Stroke::new(
+                        1.2_f32,
+                        Color32::from_rgba_unmultiplied(ACCENT_CYAN.r(), ACCENT_CYAN.g(), ACCENT_CYAN.b(), 125),
+                    ))
+                    .corner_radius(CornerRadius::same(11))
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("⌕").size(16.0).color(ACCENT_CYAN));
+                            let search_w = (ui.available_width()
+                                - if self.query.is_empty() { 4.0 } else { 32.0 })
+                            .max(80.0);
+                            let search_resp = ui.add_sized(
+                                [search_w, 26.0],
+                                TextEdit::singleline(&mut self.query)
+                                    .frame(false)
+                                    .font(FontId::proportional(14.5))
+                                    .hint_text(
+                                        "Search apps, aliases, scripts, Win+X, Control Panel, or running windows...",
+                                    ),
+                            );
+                            if self.alias_editor.is_none()
+                                && self.rename_editor.is_none()
+                                && !self.power_modal.open
+                                && !self.about_modal.open
+                            {
+                                search_resp.request_focus();
+                            }
+                            if search_resp.changed() {
+                                self.refilter();
+                            }
+                            if !self.query.is_empty() && ui.small_button("×").clicked() {
+                                clear_query = true;
+                            }
+                        });
+                    });
+
+                if clear_query {
+                    self.query.clear();
+                    self.refilter();
+                }
+
+                ui.add_space(10.0);
+
+                match self.view {
+                    ActiveView::Available => self.show_available(ui),
+                    ActiveView::Running => self.show_running(ui),
+                }
             });
 
-            ui.add_space(6.0);
-            let search_resp = ui.add_sized(
-                [ui.available_width(), 32.0],
-                TextEdit::singleline(&mut self.query)
-                    .hint_text("Search apps, aliases, scripts, Win+X, Control Panel, or running windows..."),
-            );
-            if self.alias_editor.is_none() && self.rename_editor.is_none() && !self.power_modal.open {
-                search_resp.request_focus();
-            }
-            if search_resp.changed() {
-                self.refilter();
-            }
-
-            ui.add_space(8.0);
-
-            match self.view {
-                ActiveView::Available => self.show_available(ui),
-                ActiveView::Running => self.show_running(ui),
-            }
-        });
-
         self.show_editors(ctx);
-        self.show_about(ctx);
+        self.about_modal.show(
+            ctx,
+            self.available.len(),
+            self.running.len(),
+            self.desktops.len(),
+        );
         self.power_modal.show(ctx);
     }
 }
 
 impl SwivlApp {
-    fn show_available(&mut self, ui: &mut egui::Ui) {
+    fn show_available(&mut self, ui: &mut Ui) {
         let total = self.filtered_available.len();
         let mut pin_toggle: Option<String> = None;
         let mut open_alias: Option<String> = None;
+        let mut clicked_row: Option<usize> = None;
+        let mut launch_row: Option<usize> = None;
 
-        ScrollArea::vertical().show_rows(ui, CARD_HEIGHT + 6.0, total, |ui, range| {
+        let row_h = CARD_HEIGHT + 4.0;
+        let mut scroll = ScrollArea::vertical().auto_shrink([false, false]);
+        if self.scroll_to_selected {
+            let target_y = (self.selected_idx as f32 * row_h - row_h * 1.5).max(0.0);
+            scroll = scroll.vertical_scroll_offset(target_y);
+            self.scroll_to_selected = false;
+        }
+
+        scroll.show_rows(ui, row_h, total, |ui, range| {
             for row in range {
                 let idx = self.filtered_available[row];
                 let item = &self.available[idx];
                 let selected = row == self.selected_idx;
+                let accent = if item.pinned { ACCENT_GOLD } else { ACCENT_CYAN };
 
-                card_frame(selected).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let tex = self.icons.get_or_request(&item.path);
-                        paint_icon(ui, tex, "APP");
-                        ui.add_space(8.0);
+                let (card_resp, _) = show_3d_card(ui, selected, accent, |ui| {
+                    let tex = self.icons.get_or_request(&item.path);
+                    paint_icon(ui, tex, "APP", selected);
+                    ui.add_space(10.0);
 
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&item.name).size(14.5).strong().color(Color32::WHITE));
-                                if item.pinned {
-                                    paint_badge(ui, "PINNED", Color32::from_rgb(70, 55, 25), Color32::GOLD);
-                                }
-                                if item.is_console {
-                                    paint_badge(ui, ">_ CONSOLE", Color32::from_rgb(35, 65, 50), Color32::LIGHT_GREEN);
-                                }
-                                if let Some(b) = item.kind.badge_label() {
-                                    paint_badge(ui, b, Color32::from_rgb(45, 55, 80), Color32::LIGHT_BLUE);
-                                }
-                            });
-                            let sub = if item.aliases.is_empty() {
-                                format!("{} • {}", item.source, item.path.display())
-                            } else {
-                                format!("{} • Aliases: {} • {}", item.source, item.aliases.join(", "), item.path.display())
-                            };
-                            ui.label(RichText::new(sub).size(11.5).color(Color32::GRAY));
-                        });
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button(if item.pinned { "Unpin" } else { "Pin" }).clicked() {
-                                pin_toggle = Some(item.id.clone());
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(&item.name)
+                                    .size(14.5)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            if item.pinned {
+                                paint_badge(
+                                    ui,
+                                    "★ PINNED",
+                                    Color32::from_rgb(65, 50, 20),
+                                    ACCENT_GOLD,
+                                );
                             }
-                            if ui.small_button("Alias").clicked() {
-                                open_alias = Some(item.id.clone());
+                            if item.is_console {
+                                paint_badge(
+                                    ui,
+                                    ">_ CONSOLE",
+                                    Color32::from_rgb(24, 62, 48),
+                                    Color32::from_rgb(110, 245, 175),
+                                );
+                            }
+                            if let Some(b) = item.kind.badge_label() {
+                                paint_badge(
+                                    ui,
+                                    b,
+                                    Color32::from_rgb(34, 48, 82),
+                                    Color32::from_rgb(140, 200, 255),
+                                );
                             }
                         });
+                        let sub = if item.aliases.is_empty() {
+                            format!("{}  •  {}", item.source, item.path.display())
+                        } else {
+                            format!(
+                                "{}  •  Aliases: {}  •  {}",
+                                item.source,
+                                item.aliases.join(", "),
+                                item.path.display()
+                            )
+                        };
+                        ui.label(
+                            RichText::new(sub)
+                                .size(11.5)
+                                .color(Color32::from_rgb(145, 160, 190)),
+                        );
+                    });
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .small_button(if item.pinned { "Unpin" } else { "Pin" })
+                            .clicked()
+                        {
+                            pin_toggle = Some(item.id.clone());
+                        }
+                        if ui.small_button("Alias").clicked() {
+                            open_alias = Some(item.id.clone());
+                        }
                     });
                 });
+
+                if card_resp.clicked() {
+                    clicked_row = Some(row);
+                }
+                if card_resp.double_clicked() {
+                    launch_row = Some(row);
+                }
                 ui.add_space(4.0);
             }
         });
 
+        if let Some(row) = clicked_row {
+            self.selected_idx = row;
+        }
+        if let Some(row) = launch_row {
+            self.selected_idx = row;
+            self.launch_available_by_filtered_idx(row);
+        }
         if let Some(id) = pin_toggle {
             self.toggle_pin(&id);
         }
         if let Some(id) = open_alias {
-            let existing = self.config.aliases.get(&id).map(|v| v.join(", ")).unwrap_or_default();
+            let existing = self
+                .config
+                .aliases
+                .get(&id)
+                .map(|v| v.join(", "))
+                .unwrap_or_default();
             self.alias_editor = Some((id, existing));
         }
     }
 
-    fn show_running(&mut self, ui: &mut egui::Ui) {
-        // Virtual Desktop Strip
+    fn show_running(&mut self, ui: &mut Ui) {
+        // 3D Virtual Desktop Strip (miniature 3D monitor tiles)
         if !self.desktops.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 for d in &self.desktops {
-                    let fill = if d.is_current {
-                        Color32::from_rgb(45, 85, 145)
-                    } else {
-                        Color32::from_rgb(32, 36, 48)
-                    };
-                    egui::Frame::new()
-                        .fill(fill)
-                        .corner_radius(8.0)
-                        .inner_margin(egui::Margin::symmetric(10, 6))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(format!("{} ({})", d.name, d.window_count)).size(12.0).color(Color32::WHITE));
-                        });
+                    paint_3d_desktop_tile(ui, d);
+                    ui.add_space(4.0);
                 }
             });
-            ui.add_space(6.0);
+            ui.add_space(8.0);
         }
 
         let total = self.filtered_running.len();
         let mut to_focus: Option<isize> = None;
         let mut to_close: Option<isize> = None;
         let mut to_rename: Option<(String, String)> = None;
+        let mut clicked_row: Option<usize> = None;
 
-        ScrollArea::vertical().show_rows(ui, CARD_HEIGHT + 6.0, total, |ui, range| {
+        let row_h = CARD_HEIGHT + 4.0;
+        let mut scroll = ScrollArea::vertical().auto_shrink([false, false]);
+        if self.scroll_to_selected {
+            let target_y = (self.selected_idx as f32 * row_h - row_h * 1.5).max(0.0);
+            scroll = scroll.vertical_scroll_offset(target_y);
+            self.scroll_to_selected = false;
+        }
+
+        scroll.show_rows(ui, row_h, total, |ui, range| {
             for row in range {
                 let idx = self.filtered_running[row];
                 let w = &self.running[idx];
                 let selected = row == self.selected_idx;
 
-                card_frame(selected).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let tex = w.exe_path.as_deref().and_then(|p| self.icons.get_or_request(p));
-                        paint_icon(ui, tex, "WIN");
-                        ui.add_space(8.0);
+                let (card_resp, _) = show_3d_card(ui, selected, ACCENT_VIOLET, |ui| {
+                    let tex = w
+                        .exe_path
+                        .as_deref()
+                        .and_then(|p| self.icons.get_or_request(p));
+                    paint_icon(ui, tex, "WIN", selected);
+                    ui.add_space(10.0);
 
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| {
-                                let title = w.custom_name.as_deref().unwrap_or(&w.title);
-                                ui.label(RichText::new(title).size(14.5).strong().color(Color32::WHITE));
-                                let exe_lower = w.exe_name.to_ascii_lowercase();
-                                if exe_lower == "powershell.exe" || exe_lower == "pwsh.exe" {
-                                    paint_badge(ui, "POWERSHELL", Color32::from_rgb(30, 55, 95), Color32::LIGHT_BLUE);
-                                } else if exe_lower == "cmd.exe"
-                                    || exe_lower == "windowsterminal.exe"
-                                    || exe_lower == "conhost.exe"
-                                {
-                                    paint_badge(ui, ">_ CONSOLE", Color32::from_rgb(35, 65, 50), Color32::LIGHT_GREEN);
-                                }
-                                if let Some(dname) = &w.desktop_name {
-                                    paint_badge(ui, dname, Color32::from_rgb(50, 50, 80), Color32::LIGHT_BLUE);
-                                }
-                            });
-                            ui.label(RichText::new(format!("MRU #{} • {} • {}", w.mru_rank + 1, w.exe_name, w.title)).size(11.5).color(Color32::GRAY));
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            let title = w.custom_name.as_deref().unwrap_or(&w.title);
+                            ui.label(
+                                RichText::new(title)
+                                    .size(14.5)
+                                    .strong()
+                                    .color(Color32::WHITE),
+                            );
+                            let exe_lower = w.exe_name.to_ascii_lowercase();
+                            if exe_lower == "powershell.exe" || exe_lower == "pwsh.exe" {
+                                paint_badge(
+                                    ui,
+                                    "POWERSHELL",
+                                    Color32::from_rgb(26, 52, 96),
+                                    ACCENT_CYAN,
+                                );
+                            } else if exe_lower == "cmd.exe"
+                                || exe_lower == "windowsterminal.exe"
+                                || exe_lower == "conhost.exe"
+                            {
+                                paint_badge(
+                                    ui,
+                                    ">_ CONSOLE",
+                                    Color32::from_rgb(24, 62, 48),
+                                    Color32::from_rgb(110, 245, 175),
+                                );
+                            }
+                            if let Some(dname) = &w.desktop_name {
+                                paint_badge(
+                                    ui,
+                                    dname,
+                                    Color32::from_rgb(46, 40, 82),
+                                    Color32::from_rgb(195, 170, 255),
+                                );
+                            }
                         });
+                        ui.label(
+                            RichText::new(format!(
+                                "MRU #{}  •  {}  •  {}",
+                                w.mru_rank + 1,
+                                w.exe_name,
+                                w.title
+                            ))
+                            .size(11.5)
+                            .color(Color32::from_rgb(145, 160, 190)),
+                        );
+                    });
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("×").clicked() {
-                                to_close = Some(w.hwnd);
-                            }
-                            if ui.small_button("Name").clicked() {
-                                to_rename = Some((format!("hwnd:{}", w.hwnd), w.custom_name.clone().unwrap_or_else(|| w.title.clone())));
-                            }
-                            if ui.small_button("Focus").clicked() {
-                                to_focus = Some(w.hwnd);
-                            }
-                        });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").clicked() {
+                            to_close = Some(w.hwnd);
+                        }
+                        if ui.small_button("Name").clicked() {
+                            to_rename = Some((
+                                format!("hwnd:{}", w.hwnd),
+                                w.custom_name.clone().unwrap_or_else(|| w.title.clone()),
+                            ));
+                        }
+                        if ui.small_button("Focus").clicked() {
+                            to_focus = Some(w.hwnd);
+                        }
                     });
                 });
+
+                if card_resp.clicked() {
+                    clicked_row = Some(row);
+                }
+                if card_resp.double_clicked() {
+                    to_focus = Some(w.hwnd);
+                }
                 ui.add_space(4.0);
             }
         });
 
+        if let Some(row) = clicked_row {
+            self.selected_idx = row;
+        }
         if let Some(hwnd) = to_focus {
             focus_window(hwnd);
         }
@@ -458,25 +646,31 @@ impl SwivlApp {
     fn show_editors(&mut self, ctx: &egui::Context) {
         if let Some((id, mut text)) = self.alias_editor.take() {
             let mut keep = true;
-            egui::Window::new("Edit Aliases (comma-separated)").collapsible(false).show(ctx, |ui| {
-                ui.text_edit_singleline(&mut text);
-                ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
-                        let aliases: Vec<String> = text.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-                        self.config.aliases.insert(id.clone(), aliases.clone());
-                        for item in &mut self.available {
-                            if item.id == id {
-                                item.aliases = aliases.clone();
+            egui::Window::new("Edit Aliases (comma-separated)")
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    ui.text_edit_singleline(&mut text);
+                    ui.horizontal(|ui| {
+                        if ui.button("Save").clicked() {
+                            let aliases: Vec<String> = text
+                                .split(',')
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .collect();
+                            self.config.aliases.insert(id.clone(), aliases.clone());
+                            for item in &mut self.available {
+                                if item.id == id {
+                                    item.aliases = aliases.clone();
+                                }
                             }
+                            save_config(&self.config);
+                            keep = false;
                         }
-                        save_config(&self.config);
-                        keep = false;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        keep = false;
-                    }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
                 });
-            });
             if keep {
                 self.alias_editor = Some((id, text));
             }
@@ -484,66 +678,131 @@ impl SwivlApp {
 
         if let Some((key, mut text)) = self.rename_editor.take() {
             let mut keep = true;
-            egui::Window::new("Name Running Window").collapsible(false).show(ctx, |ui| {
-                ui.text_edit_singleline(&mut text);
-                ui.horizontal(|ui| {
-                    if ui.button("Save").clicked() {
-                        if text.trim().is_empty() {
-                            self.config.window_names.remove(&key);
-                        } else {
-                            self.config.window_names.insert(key.clone(), text.trim().to_string());
+            egui::Window::new("Name Running Window")
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    ui.text_edit_singleline(&mut text);
+                    ui.horizontal(|ui| {
+                        if ui.button("Save").clicked() {
+                            if text.trim().is_empty() {
+                                self.config.window_names.remove(&key);
+                            } else {
+                                self.config
+                                    .window_names
+                                    .insert(key.clone(), text.trim().to_string());
+                            }
+                            save_config(&self.config);
+                            self.refresh_running();
+                            keep = false;
                         }
-                        save_config(&self.config);
-                        self.refresh_running();
-                        keep = false;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        keep = false;
-                    }
+                        if ui.button("Cancel").clicked() {
+                            keep = false;
+                        }
+                    });
                 });
-            });
             if keep {
                 self.rename_editor = Some((key, text));
             }
         }
     }
+}
 
-    fn show_about(&mut self, ctx: &egui::Context) {
-        if !self.about_open {
-            return;
-        }
-        if self.about_icon.is_none() {
-            let bytes = include_bytes!("../sivel.ico");
-            if let Ok(img) = image::load_from_memory(bytes) {
-                let rgba = img.into_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                self.about_icon = Some(ctx.load_texture("about_sivel_icon", color_img, egui::TextureOptions::LINEAR));
-            }
-        }
+fn top_3d_tab(ui: &mut Ui, label: &str, active: bool, accent: Color32) -> bool {
+    let text_w = (label.len() as f32 * 7.2 + 24.0).max(116.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(text_w, 30.0), Sense::click());
+    let hovered = resp.hovered();
+    let draw_rect = rect.translate(Vec2::new(0.0, if active || hovered { -1.0 } else { 0.0 }));
+    let base = if active {
+        Color32::from_rgb(32, 54, 96)
+    } else if hovered {
+        Color32::from_rgb(26, 34, 54)
+    } else {
+        Color32::from_rgb(18, 23, 37)
+    };
+    let border = if active {
+        accent
+    } else {
+        Color32::from_rgba_unmultiplied(110, 135, 185, 65)
+    };
+    paint_3d_pill(ui.painter(), draw_rect, base, border, active || hovered, 9.0);
+    ui.painter().text(
+        draw_rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(12.5),
+        if active {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(175, 190, 220)
+        },
+    );
+    resp.clicked()
+}
 
-        let mut close = false;
-        egui::Window::new("About Swivl")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(tex) = &self.about_icon {
-                        ui.add(egui::Image::new(tex).fit_to_exact_size(egui::Vec2::splat(48.0)));
-                    }
-                    ui.vertical(|ui| {
-                        ui.heading(RichText::new("Swivl v0.1.0").strong());
-                        ui.label("Start Menu, Run, MRU Task Switcher, Virtual Desktop Manager & Power Menu");
-                    });
-                });
-                ui.add_space(8.0);
-                if ui.button("Close").clicked() {
-                    close = true;
-                }
-            });
-        if close {
-            self.about_open = false;
-        }
-    }
+fn top_3d_action_btn(ui: &mut Ui, label: &str, base: Color32, border: Color32) -> bool {
+    let text_w = (label.len() as f32 * 7.4 + 22.0).max(76.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(text_w, 30.0), Sense::click());
+    let hovered = resp.hovered();
+    let draw_rect = rect.translate(Vec2::new(0.0, if hovered { -1.0 } else { 0.0 }));
+    paint_3d_pill(ui.painter(), draw_rect, base, border, hovered, 9.0);
+    ui.painter().text(
+        draw_rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(12.0),
+        Color32::WHITE,
+    );
+    resp.clicked()
+}
+
+fn paint_3d_desktop_tile(ui: &mut Ui, d: &VirtualDesktopInfo) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(136.0, 52.0), Sense::hover());
+    let painter = ui.painter();
+    let base = if d.is_current {
+        Color32::from_rgb(34, 58, 108)
+    } else {
+        Color32::from_rgb(20, 25, 40)
+    };
+    let border = if d.is_current {
+        ACCENT_CYAN
+    } else {
+        Color32::from_rgba_unmultiplied(110, 135, 185, 65)
+    };
+    paint_3d_pill(painter, rect, base, border, d.is_current, 10.0);
+
+    // Mini glowing monitor glyph on left
+    let mon = Rect::from_min_size(rect.min + Vec2::new(10.0, 12.0), Vec2::new(26.0, 18.0));
+    painter.rect_filled(
+        mon,
+        3.0,
+        if d.is_current {
+            Color32::from_rgba_unmultiplied(80, 195, 255, 70)
+        } else {
+            Color32::from_rgb(12, 16, 28)
+        },
+    );
+    painter.rect_stroke(mon, 3.0, Stroke::new(1.2_f32, border), egui::StrokeKind::Inside);
+    // Mini stand
+    painter.line_segment(
+        [
+            Pos2::new(mon.center().x - 5.0, mon.bottom() + 4.0),
+            Pos2::new(mon.center().x + 5.0, mon.bottom() + 4.0),
+        ],
+        Stroke::new(1.5_f32, border),
+    );
+
+    painter.text(
+        Pos2::new(mon.right() + 8.0, rect.top() + 17.0),
+        Align2::LEFT_CENTER,
+        &d.name,
+        FontId::proportional(12.5),
+        Color32::WHITE,
+    );
+    painter.text(
+        Pos2::new(mon.right() + 8.0, rect.top() + 34.0),
+        Align2::LEFT_CENTER,
+        format!("{} windows", d.window_count),
+        FontId::proportional(10.5),
+        Color32::from_rgb(165, 185, 220),
+    );
 }

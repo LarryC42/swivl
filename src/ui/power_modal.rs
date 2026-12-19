@@ -1,5 +1,6 @@
+use crate::ui::theme::{paint_3d_pill, ACCENT_CYAN, ACCENT_RED};
 use crate::windows_os::power::{execute_power_action, PowerAction};
-use egui::{Color32, Key, RichText, Stroke, Ui};
+use egui::{Align2, Color32, CornerRadius, FontId, Key, Order, Pos2, RichText, Sense, Stroke, Ui, Vec2};
 
 pub struct PowerModalState {
     pub open: bool,
@@ -26,22 +27,24 @@ impl PowerModalState {
         }
     }
 
-    fn options(&self) -> Vec<(&'static str, PowerAction, Color32)> {
+    fn options(&self) -> Vec<(&'static str, &'static str, PowerAction, Color32)> {
         let mut opts = vec![
-            ("Shut down", PowerAction::Shutdown, Color32::from_rgb(200, 65, 65)),
-            ("Restart", PowerAction::Restart, Color32::from_rgb(65, 130, 210)),
-            ("Sign out", PowerAction::SignOut, Color32::from_rgb(90, 100, 125)),
+            ("⏻", "Shut down", PowerAction::Shutdown, Color32::from_rgb(175, 48, 56)),
+            ("↻", "Restart", PowerAction::Restart, Color32::from_rgb(44, 102, 198)),
+            ("↪", "Sign out", PowerAction::SignOut, Color32::from_rgb(66, 78, 106)),
         ];
         if self.has_pending_update {
             opts.push((
+                "⏻",
                 "Update and shut down",
                 PowerAction::UpdateAndShutdown,
-                Color32::from_rgb(215, 125, 45),
+                Color32::from_rgb(192, 104, 34),
             ));
             opts.push((
+                "↻",
                 "Update and restart",
                 PowerAction::UpdateAndRestart,
-                Color32::from_rgb(215, 145, 45),
+                Color32::from_rgb(196, 126, 36),
             ));
         }
         opts
@@ -65,44 +68,100 @@ impl PowerModalState {
             self.selected = (self.selected + 1).min(count.saturating_sub(1));
         }
         if ctx.input(|i| i.key_pressed(Key::Enter)) {
-            let action = opts[self.selected].1;
+            let action = opts[self.selected].2;
             self.trigger(action);
         }
 
-        let mut close_modal = false;
-        egui::Window::new("Power & Shutdown")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("swivl_power_scrim"))
+            .order(Order::Middle)
+            .fixed_pos(screen.min)
             .show(ctx, |ui| {
-                ui.set_min_width(320.0);
-                ui.label(
-                    RichText::new("Use ↑/↓ to select, Enter to confirm:")
-                        .size(12.5)
-                        .color(Color32::LIGHT_GRAY),
-                );
-                ui.add_space(8.0);
-
-                for (idx, (label, action, fill)) in opts.iter().enumerate() {
-                    if idx == 3 {
-                        ui.separator();
-                    }
-                    let is_selected = idx == self.selected;
-                    if power_button(ui, label, *fill, is_selected) {
-                        self.selected = idx;
-                        self.trigger(*action);
-                    }
+                let (rect, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter()
+                    .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(4, 7, 14, 185));
+                if resp.clicked() {
+                    self.open = false;
                 }
+            });
 
-                if let Some(err) = &self.last_error {
-                    ui.add_space(6.0);
-                    ui.colored_label(Color32::LIGHT_RED, err);
-                }
+        let mut close_modal = false;
+        egui::Area::new(egui::Id::new("swivl_power_card"))
+            .order(Order::Foreground)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(16, 20, 34))
+                    .stroke(Stroke::new(
+                        1.2_f32,
+                        Color32::from_rgba_unmultiplied(ACCENT_RED.r(), ACCENT_RED.g(), ACCENT_RED.b(), 120),
+                    ))
+                    .corner_radius(CornerRadius::same(16))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 14],
+                        blur: 36,
+                        spread: 4,
+                        color: Color32::from_rgba_unmultiplied(0, 0, 0, 205),
+                    })
+                    .inner_margin(egui::Margin::symmetric(22, 20))
+                    .show(ui, |ui| {
+                        ui.set_width(340.0);
+                        ui.label(
+                            RichText::new("POWER & SESSION")
+                                .size(17.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
+                        ui.label(
+                            RichText::new("Use ↑/↓ to select, Enter to confirm, Esc to cancel")
+                                .size(11.5)
+                                .color(Color32::from_rgb(155, 170, 200)),
+                        );
+                        ui.add_space(12.0);
 
-                ui.add_space(8.0);
-                if ui.button("Cancel (Esc)").clicked() {
-                    close_modal = true;
-                }
+                        for (idx, (glyph, label, action, fill)) in opts.iter().enumerate() {
+                            if idx == 3 {
+                                ui.add_space(4.0);
+                                ui.separator();
+                                ui.add_space(4.0);
+                            }
+                            let is_selected = idx == self.selected;
+                            if power_3d_button(ui, glyph, label, *fill, is_selected) {
+                                self.selected = idx;
+                                self.trigger(*action);
+                            }
+                            ui.add_space(6.0);
+                        }
+
+                        if let Some(err) = &self.last_error {
+                            ui.add_space(4.0);
+                            ui.colored_label(Color32::LIGHT_RED, err);
+                        }
+
+                        ui.add_space(6.0);
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 32.0),
+                            Sense::click(),
+                        );
+                        paint_3d_pill(
+                            ui.painter(),
+                            rect,
+                            Color32::from_rgb(28, 34, 52),
+                            Color32::from_rgba_unmultiplied(120, 145, 195, 90),
+                            resp.hovered(),
+                            9.0,
+                        );
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            "Cancel  (Esc)",
+                            FontId::proportional(12.5),
+                            Color32::from_rgb(205, 215, 235),
+                        );
+                        if resp.clicked() {
+                            close_modal = true;
+                        }
+                    });
             });
 
         if close_modal {
@@ -117,17 +176,51 @@ impl PowerModalState {
     }
 }
 
-fn power_button(ui: &mut Ui, label: &str, fill: Color32, selected: bool) -> bool {
-    let stroke = if selected {
-        Stroke::new(2.0_f32, Color32::WHITE)
+fn power_3d_button(
+    ui: &mut Ui,
+    glyph: &str,
+    label: &str,
+    fill: Color32,
+    selected: bool,
+) -> bool {
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), Sense::click());
+    let hovered = resp.hovered();
+    let elevated = selected || hovered;
+    let draw_rect = rect.translate(Vec2::new(0.0, if elevated { -1.5 } else { 0.0 }));
+
+    let border = if selected {
+        ACCENT_CYAN
+    } else if hovered {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 160)
     } else {
-        Stroke::NONE
+        Color32::from_rgba_unmultiplied(255, 255, 255, 50)
     };
-    ui.add_sized(
-        [ui.available_width(), 34.0],
-        egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
-            .fill(fill)
-            .stroke(stroke),
-    )
-    .clicked()
+
+    if selected {
+        ui.painter().rect_filled(
+            draw_rect.expand(3.0),
+            12.0,
+            Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), 65),
+        );
+    }
+
+    paint_3d_pill(ui.painter(), draw_rect, fill, border, elevated, 10.0);
+
+    ui.painter().text(
+        Pos2::new(draw_rect.left() + 18.0, draw_rect.center().y),
+        Align2::LEFT_CENTER,
+        glyph,
+        FontId::proportional(16.0),
+        Color32::WHITE,
+    );
+    ui.painter().text(
+        draw_rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(14.0),
+        Color32::WHITE,
+    );
+
+    resp.clicked()
 }
