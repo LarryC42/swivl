@@ -677,6 +677,10 @@ impl eframe::App for SwivlApp {
         BG_DEEP.to_normalized_gamma_f32()
     }
 
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        save_config(&self.config);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if ctx.input(|i| i.viewport().close_requested()) && self.tray.intercept_close() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -691,11 +695,31 @@ impl eframe::App for SwivlApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.power_modal.open = false;
             self.about_modal.open = false;
-            if self.alias_editor.is_none() && self.rename_editor.is_none() {
-                self.query.clear();
-                self.refilter();
-            }
             self.refresh_running();
+        }
+        // Track window position and size when not minimized so restarts & restores keep geometry
+        let (minimized, outer_rect, inner_rect) = ctx.input(|i| {
+            let vp = i.viewport();
+            (vp.minimized.unwrap_or(false), vp.outer_rect, vp.inner_rect)
+        });
+        if !minimized {
+            if let (Some(outer), Some(inner)) = (outer_rect, inner_rect) {
+                let geom = crate::model::WindowGeometry {
+                    x: outer.min.x,
+                    y: outer.min.y,
+                    width: inner.width(),
+                    height: inner.height(),
+                };
+                let changed = self.config.window.as_ref().is_none_or(|prev| {
+                    (prev.x - geom.x).abs() > 1.0
+                        || (prev.y - geom.y).abs() > 1.0
+                        || (prev.width - geom.width).abs() > 1.0
+                        || (prev.height - geom.height).abs() > 1.0
+                });
+                if changed {
+                    self.config.window = Some(geom);
+                }
+            }
         }
         if ctx.input(|i| {
             i.events

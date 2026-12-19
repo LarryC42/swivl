@@ -26,11 +26,22 @@ fn main() -> eframe::Result<()> {
     if windows_os::tray::summon_existing() {
         return Ok(());
     }
+    let cfg = cache::storage::load_config();
+    let (w, h) = cfg
+        .window
+        .as_ref()
+        .map(|g| (g.width.max(720.0), g.height.max(520.0)))
+        .unwrap_or((880.0, 660.0));
+
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([880.0, 660.0])
+        .with_inner_size([w, h])
         .with_min_inner_size([720., 520.])
         .with_decorations(false)
         .with_title("Swivl");
+
+    if let Some(g) = &cfg.window {
+        viewport = viewport.with_position([g.x, g.y]);
+    }
 
     if let Some(icon) = load_app_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));

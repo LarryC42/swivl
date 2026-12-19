@@ -114,12 +114,22 @@ pub struct UsageStats {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserConfig {
     pub aliases: HashMap<String, Vec<String>>,
     pub pinned: Vec<String>,
     pub window_names: HashMap<String, String>,
     #[serde(default)]
     pub usage: HashMap<String, UsageStats>,
+    #[serde(default)]
+    pub window: Option<WindowGeometry>,
     /// Ids of apps kept out of the Apps list.
     #[serde(default)]
     pub hidden: Vec<String>,
