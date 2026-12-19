@@ -1,3 +1,4 @@
+pub mod lnk;
 pub mod pe_inspect;
 pub mod power;
 pub mod tasks;

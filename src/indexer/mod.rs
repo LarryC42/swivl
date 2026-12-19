@@ -1,4 +1,5 @@
 use crate::model::{AppEntry, ItemKind, UserConfig};
+use crate::windows_os::lnk::resolve_lnk;
 use crate::windows_os::pe_inspect::is_console_executable;
 use std::collections::HashSet;
 use std::env;
@@ -103,16 +104,38 @@ fn scan_folder(
             continue;
         };
         let ext_lower = ext.to_ascii_lowercase();
-        let kind = match ext_lower.as_str() {
-            "exe" | "com" => ItemKind::Executable,
-            "cmd" => ItemKind::ScriptCmd,
-            "bat" => ItemKind::ScriptBat,
-            "ps1" => ItemKind::ScriptPs1,
-            "lnk" => ItemKind::Shortcut,
-            _ => continue,
+        let (resolved_path, args, working_dir, kind) = if ext_lower == "lnk" {
+            if let Some(res) = resolve_lnk(path) {
+                let target_ext = res
+                    .target
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let k = match target_ext.as_str() {
+                    "exe" | "com" => ItemKind::Executable,
+                    "cmd" => ItemKind::ScriptCmd,
+                    "bat" => ItemKind::ScriptBat,
+                    "ps1" => ItemKind::ScriptPs1,
+                    _ => ItemKind::Shortcut,
+                };
+                (res.target, res.args, res.working_dir, k)
+            } else {
+                (path.to_path_buf(), None, path.parent().map(|p| p.to_path_buf()), ItemKind::Shortcut)
+            }
+        } else {
+            let k = match ext_lower.as_str() {
+                "exe" | "com" => ItemKind::Executable,
+                "cmd" => ItemKind::ScriptCmd,
+                "bat" => ItemKind::ScriptBat,
+                "ps1" => ItemKind::ScriptPs1,
+                _ => continue,
+            };
+            (path.to_path_buf(), None, path.parent().map(|p| p.to_path_buf()), k)
         };
 
-        let id = path.to_string_lossy().to_lowercase();
+        let norm_args = args.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+        let id = format!("{}|{}", resolved_path.to_string_lossy().to_lowercase(), norm_args);
         if !seen.insert(id.clone()) {
             continue;
         }
@@ -124,7 +147,7 @@ fn scan_folder(
             .to_string();
 
         let is_console = match kind {
-            ItemKind::Executable => is_console_executable(path),
+            ItemKind::Executable => is_console_executable(&resolved_path),
             ItemKind::ScriptCmd | ItemKind::ScriptBat | ItemKind::ScriptPs1 => true,
             _ => false,
         };
@@ -135,9 +158,9 @@ fn scan_folder(
         entries.push(AppEntry {
             id,
             name,
-            path: path.to_path_buf(),
-            args: None,
-            working_dir: path.parent().map(|p| p.to_path_buf()),
+            path: resolved_path,
+            args,
+            working_dir,
             source,
             kind,
             is_console,
