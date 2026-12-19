@@ -109,6 +109,8 @@ pub struct SwivlApp {
     item_editor: Option<(String, String, String, String)>, // (id, name, desc, args)
     edit_focus_title: bool,
     scan_modal_open: bool,
+    recently_closed: Vec<(isize, std::time::Instant)>,
+    last_running_refresh: std::time::Instant,
     deck_apps: FocusList,
     deck_windows: FocusList,
     deck_height: f32,
@@ -162,6 +164,8 @@ impl SwivlApp {
             item_editor: None,
             edit_focus_title: false,
             scan_modal_open: false,
+            recently_closed: Vec::new(),
+            last_running_refresh: std::time::Instant::now(),
             deck_apps: FocusList::default(),
             deck_windows: FocusList::default(),
             deck_height: 480.,
@@ -190,12 +194,26 @@ impl SwivlApp {
     }
 
     fn refresh_running(&mut self) {
+        self.last_running_refresh = std::time::Instant::now();
         let _ = self.request.try_send(());
     }
 
     fn accept_snapshot(&mut self, (mut windows, desktops): Snapshot) {
         let previous = self.selected_idx;
         let scroll = self.scroll_to_selected;
+        let selected_hwnd = (self.view == ActiveView::Running)
+            .then(|| {
+                self.filtered_running
+                    .get(self.selected_idx)
+                    .and_then(|&i| self.running.get(i))
+                    .map(|w| w.hwnd)
+            })
+            .flatten();
+
+        self.recently_closed
+            .retain(|(_, t)| t.elapsed() < std::time::Duration::from_millis(1500));
+        windows.retain(|w| !self.recently_closed.iter().any(|(h, _)| *h == w.hwnd));
+
         for w in &mut windows {
             let key = format!("hwnd:{}", w.hwnd);
             if let Some(name) = self.config.window_names.get(&key) {
@@ -206,8 +224,27 @@ impl SwivlApp {
         self.desktops = desktops;
         self.refilter();
         let count = self.rows();
-        self.selected_idx = previous.min(count.saturating_sub(1));
+        if self.view == ActiveView::Running {
+            if let Some(pos) = selected_hwnd.and_then(|hwnd| {
+                self.filtered_running
+                    .iter()
+                    .position(|&i| self.running[i].hwnd == hwnd)
+            }) {
+                self.selected_idx = pos;
+            } else {
+                self.selected_idx = previous.min(count.saturating_sub(1));
+            }
+        } else {
+            self.selected_idx = previous.min(count.saturating_sub(1));
+        }
         self.scroll_to_selected = scroll;
+    }
+
+    fn refilter_keep_row(&mut self, row: usize, reveal: bool) {
+        self.refilter();
+        let count = self.rows();
+        self.selected_idx = if count == 0 { 0 } else { row.min(count - 1) };
+        self.scroll_to_selected = reveal;
     }
 
     fn refilter(&mut self) {
@@ -331,8 +368,7 @@ impl SwivlApp {
         }
         save_config(&self.config);
         let row = self.selected_idx;
-        self.refilter();
-        self.selected_idx = row.min(self.rows().saturating_sub(1));
+        self.refilter_keep_row(row, false);
     }
 
     fn toggle_hidden_view(&mut self) {
@@ -348,8 +384,7 @@ impl SwivlApp {
         self.config.keep.push(id.to_string());
         save_config(&self.config);
         let row = self.selected_idx;
-        self.refilter();
-        self.selected_idx = row.min(self.rows().saturating_sub(1));
+        self.refilter_keep_row(row, false);
     }
 
     /// Act on the clutter suggestion: hide every suggested app, or keep them all.
@@ -417,9 +452,10 @@ impl SwivlApp {
                 item.pinned = self.config.pinned.contains(&item.id);
             }
         }
+        let row = self.selected_idx;
         sort_available_entries(&mut self.available);
         save_config(&self.config);
-        self.refilter();
+        self.refilter_keep_row(row, false);
     }
 
     fn switch_view(&mut self, view: ActiveView) {
@@ -453,27 +489,36 @@ impl SwivlApp {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::R)) {
+        let consume = |ctx: &egui::Context, mods: egui::Modifiers, key: Key| {
+            ctx.input_mut(|i| i.consume_key(mods, key))
+        };
+        if consume(ctx, egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::R) {
             self.reset_all();
-        } else if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::R)) {
+        } else if self.view != ActiveView::Hidden && consume(ctx, egui::Modifiers::CTRL, Key::R) {
             if self.index_rx.is_none() {
                 self.index_rx = Some(start_index(&self.config));
             }
         }
-        if ctx.input(|i| i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::S)) {
+        if consume(ctx, egui::Modifiers::CTRL | egui::Modifiers::SHIFT, Key::S) {
             self.config.auto_scan = !self.config.auto_scan;
             save_config(&self.config);
             if self.config.auto_scan && self.index_rx.is_none() {
                 self.index_rx = Some(start_index(&self.config));
             }
         }
-        if ctx.input(|i| i.key_pressed(Key::F5)) {
-            self.scan_modal_open = !self.scan_modal_open;
+        if consume(ctx, egui::Modifiers::NONE, Key::F5) {
+            if self.scan_modal_open {
+                self.scan_modal_open = false;
+            } else if self.view == ActiveView::Running {
+                self.refresh_running();
+            } else {
+                self.scan_modal_open = true;
+            }
         }
-        if ctx.input(|i| i.key_pressed(Key::F11)) {
+        if consume(ctx, egui::Modifiers::NONE, Key::F11) {
             controls::maximize(ctx);
         }
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::M)) {
+        if consume(ctx, egui::Modifiers::CTRL, Key::M) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
         if self.alias_editor.is_some()
@@ -483,16 +528,12 @@ impl SwivlApp {
         {
             return;
         }
-        if ctx.input(|i| i.key_pressed(Key::F1)) {
+        if consume(ctx, egui::Modifiers::NONE, Key::F1) {
             self.power_modal.open = false;
             self.about_modal.toggle();
             return;
         }
-        // F5 rescans in the background; the current list stays usable meanwhile.
-        if ctx.input(|i| i.key_pressed(Key::F5)) && self.index_rx.is_none() {
-            self.index_rx = Some(start_index(&self.config));
-        }
-        if ctx.input(|i| i.key_pressed(Key::F12)) {
+        if consume(ctx, egui::Modifiers::NONE, Key::F12) {
             self.about_modal.open = false;
             self.power_modal.toggle();
         }
@@ -528,13 +569,13 @@ impl SwivlApp {
                 ActiveView::Running
             });
         }
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Num1)) {
+        if consume(ctx, egui::Modifiers::CTRL, Key::Num1) {
             self.switch_view(ActiveView::Available);
         }
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Num2)) {
+        if consume(ctx, egui::Modifiers::CTRL, Key::Num2) {
             self.switch_view(ActiveView::Running);
         }
-        if ctx.input(|i| i.key_pressed(Key::F2)) {
+        if consume(ctx, egui::Modifiers::NONE, Key::F2) {
             match self.view {
                 ActiveView::Available | ActiveView::Hidden | ActiveView::Suggested => {
                     if let Some(item) = self.selected_app() {
@@ -553,9 +594,7 @@ impl SwivlApp {
             }
             return;
         }
-        if self.view == ActiveView::Available
-            && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::P))
-        {
+        if self.view == ActiveView::Available && consume(ctx, egui::Modifiers::CTRL, Key::P) {
             if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
                 self.toggle_pin(&self.available[idx].id.clone());
             }
@@ -589,26 +628,22 @@ impl SwivlApp {
         if len > 0 {
             let page = FocusList::page(self.deck_height);
             let prev = self.selected_idx;
-            if ctx.input(|i| i.key_pressed(Key::ArrowDown)) {
+            if consume(ctx, egui::Modifiers::NONE, Key::ArrowDown) {
                 self.selected_idx = (self.selected_idx + 1).min(len - 1);
             }
-            if ctx.input(|i| i.key_pressed(Key::ArrowUp)) {
+            if consume(ctx, egui::Modifiers::NONE, Key::ArrowUp) {
                 self.selected_idx = self.selected_idx.saturating_sub(1);
             }
-            ctx.input_mut(|i| {
-                i.consume_key(egui::Modifiers::NONE, Key::ArrowUp);
-                i.consume_key(egui::Modifiers::NONE, Key::ArrowDown);
-            });
-            if ctx.input(|i| i.key_pressed(Key::PageDown)) {
+            if consume(ctx, egui::Modifiers::NONE, Key::PageDown) {
                 self.selected_idx = (self.selected_idx + page).min(len - 1);
             }
-            if ctx.input(|i| i.key_pressed(Key::PageUp)) {
+            if consume(ctx, egui::Modifiers::NONE, Key::PageUp) {
                 self.selected_idx = self.selected_idx.saturating_sub(page);
             }
-            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Home)) {
+            if consume(ctx, egui::Modifiers::CTRL, Key::Home) {
                 self.selected_idx = 0;
             }
-            if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::End)) {
+            if consume(ctx, egui::Modifiers::CTRL, Key::End) {
                 self.selected_idx = len - 1;
             }
             if self.selected_idx != prev {
@@ -617,14 +652,12 @@ impl SwivlApp {
 
             if matches!(self.view, ActiveView::Hidden | ActiveView::Suggested)
                 && !self.suggested.is_empty()
-                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, Key::Enter))
+                && consume(ctx, egui::Modifiers::CTRL, Key::Enter)
             {
                 self.resolve_suggestions(true);
                 return;
             }
-            if self.view == ActiveView::Available
-                && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::E))
-            {
+            if self.view == ActiveView::Available && consume(ctx, egui::Modifiers::CTRL, Key::E) {
                 if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
                     if let Some(item) = self.available.get(idx) {
                         self.item_editor = Some((
@@ -637,7 +670,7 @@ impl SwivlApp {
                     }
                 }
             }
-            if ctx.input(|i| i.key_pressed(Key::Enter))
+            if consume(ctx, egui::Modifiers::NONE, Key::Enter)
                 && self.alias_editor.is_none()
                 && self.rename_editor.is_none()
             {
@@ -662,40 +695,38 @@ impl SwivlApp {
                     }
                 }
             }
-            if self.view == ActiveView::Available
-                && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Delete))
-            {
-                if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
-                    if let Some(item) = self.available.get(idx).cloned() {
-                        let prev_row = self.selected_idx;
-                        self.available.retain(|e| e.id != item.id);
-                        self.config.custom_items.retain(|p| {
-                            p.to_string_lossy().to_lowercase()
-                                != item.id.split('|').next().unwrap_or("")
-                        });
-                        save_config(&self.config);
-                        save_index_cache(&self.available);
-                        self.refilter();
-                        let len = self.filtered_available.len();
-                        self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
-                        self.scroll_to_selected = true;
+            // Consume Ctrl+Delete BEFORE TextEdit sees it, otherwise TextEdit mutates `self.query`,
+            // firing `search.changed() -> self.refilter()` and resetting `selected_idx` to 0!
+            if consume(ctx, egui::Modifiers::CTRL, Key::Delete) {
+                match self.view {
+                    ActiveView::Available => {
+                        if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
+                            if let Some(item) = self.available.get(idx).cloned() {
+                                let prev_row = self.selected_idx;
+                                self.available.retain(|e| e.id != item.id);
+                                self.config.custom_items.retain(|p| {
+                                    p.to_string_lossy().to_lowercase()
+                                        != item.id.split('|').next().unwrap_or("")
+                                });
+                                save_config(&self.config);
+                                save_index_cache(&self.available);
+                                self.refilter_keep_row(prev_row, true);
+                            }
+                        }
                     }
-                }
-            }
-            if self.view == ActiveView::Running
-                && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Delete))
-            {
-                if let Some(&idx) = self.filtered_running.get(self.selected_idx) {
-                    if let Some(w) = self.running.get(idx) {
-                        let hwnd = w.hwnd;
-                        let prev_row = self.selected_idx;
-                        close_window(hwnd);
-                        self.running.retain(|r| r.hwnd != hwnd);
-                        self.refilter();
-                        let len = self.filtered_running.len();
-                        self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
-                        self.scroll_to_selected = true;
+                    ActiveView::Running => {
+                        if let Some(&idx) = self.filtered_running.get(self.selected_idx) {
+                            if let Some(w) = self.running.get(idx) {
+                                let hwnd = w.hwnd;
+                                let prev_row = self.selected_idx;
+                                close_window(hwnd);
+                                self.recently_closed.push((hwnd, std::time::Instant::now()));
+                                self.running.retain(|r| r.hwnd != hwnd);
+                                self.refilter_keep_row(prev_row, true);
+                            }
+                        }
                     }
+                    _ => {}
                 }
             }
         }
@@ -847,6 +878,12 @@ impl eframe::App for SwivlApp {
                 .any(|e| matches!(e, egui::Event::WindowFocused(true)))
         }) {
             self.refresh_running();
+        }
+        if self.view == ActiveView::Running && !minimized {
+            if self.last_running_refresh.elapsed() >= std::time::Duration::from_secs(2) {
+                self.refresh_running();
+            }
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
         }
         if let Ok(snapshot) = self.snapshots.try_recv() {
             self.accept_snapshot(snapshot);
@@ -1090,7 +1127,11 @@ impl SwivlApp {
                     self.about_modal.toggle();
                 }
                 if button(ui, Icon::Scan) {
-                    self.scan_modal_open = !self.scan_modal_open;
+                    if self.view == ActiveView::Running {
+                        self.refresh_running();
+                    } else {
+                        self.scan_modal_open = !self.scan_modal_open;
+                    }
                 }
                 let (eye, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
                 let pressed = controls::icon_button_at(ui, eye, Icon::Hidden, 1.);
@@ -1256,9 +1297,10 @@ impl SwivlApp {
                 (&["Enter"], "Open"),
                 (&["Tab"], "Windows"),
                 (&["Ctrl", "P"], "Pin"),
+                (&["Ctrl", "E"], "Edit"),
                 (&["Ctrl", "H"], "Hide"),
-                (&["F2"], "Alias"),
-                (&["F5"], "Refresh"),
+                (&["Ctrl", "Del"], "Delete"),
+                (&["F5"], "Scan"),
                 (&["F12"], "Power"),
             ],
             ActiveView::Hidden => &[
@@ -1276,8 +1318,9 @@ impl SwivlApp {
                 (&["↑", "↓"], "Navigate"),
                 (&["Enter"], "Switch"),
                 (&["Tab"], "Apps"),
-                (&["Del"], "Close"),
+                (&["Ctrl", "Del"], "Close"),
                 (&["F2"], "Rename"),
+                (&["F5"], "Refresh"),
                 (&["F12"], "Power"),
             ],
         };
@@ -1382,17 +1425,17 @@ impl SwivlApp {
             ui.ctx().request_repaint();
             return None;
         }
-        let mut keep: Option<String> = None;
+        let mut keep: Option<(usize, String)> = None;
         let total = self.rows();
         let selected = self.selected_idx;
         let reveal = std::mem::take(&mut self.scroll_to_selected);
         let scale = ui.ctx().pixels_per_point();
         self.deck_height = ui.available_height();
-        let mut open_edit: Option<String> = None;
-        let mut delete_id: Option<String> = None;
-        let mut set_hidden: Option<(String, bool)> = None;
-        let mut pin_toggle: Option<String> = None;
-        let mut open_alias: Option<String> = None;
+        let mut open_edit: Option<(usize, String)> = None;
+        let mut delete_id: Option<(usize, String)> = None;
+        let mut set_hidden: Option<(usize, String, bool)> = None;
+        let mut pin_toggle: Option<(usize, String)> = None;
+        let mut open_alias: Option<(usize, String)> = None;
         let mut clicked_row: Option<usize> = None;
         let mut launch_row: Option<usize> = None;
         let mut focus_tint = None;
@@ -1442,9 +1485,9 @@ impl SwivlApp {
                         } else if review {
                             &[Icon::Hide, Icon::Keep]
                         } else if item.pinned {
-                            &[Icon::Unpin, Icon::Alias, Icon::Edit, Icon::Hide, Icon::Close]
+                            &[Icon::Unpin, Icon::Alias, Icon::EditItem, Icon::Hide, Icon::Remove]
                         } else {
-                            &[Icon::Pin, Icon::Alias, Icon::Edit, Icon::Hide, Icon::Close]
+                            &[Icon::Pin, Icon::Alias, Icon::EditItem, Icon::Hide, Icon::Remove]
                         },
                         enter_hint: if hidden_view {
                             "Restore"
@@ -1459,13 +1502,13 @@ impl SwivlApp {
                     focus_tint = Some(out.tint);
                 }
                 match out.action {
-                    Some(Icon::Alias) => open_alias = Some(item.id.clone()),
-                    Some(Icon::Edit) => open_edit = Some(item.id.clone()),
-                    Some(Icon::Close) => delete_id = Some(item.id.clone()),
-                    Some(Icon::Hide) => set_hidden = Some((item.id.clone(), true)),
-                    Some(Icon::Unhide) => set_hidden = Some((item.id.clone(), false)),
-                    Some(Icon::Keep) => keep = Some(item.id.clone()),
-                    Some(_) => pin_toggle = Some(item.id.clone()),
+                    Some(Icon::Alias) => open_alias = Some((slot.row, item.id.clone())),
+                    Some(Icon::EditItem) => open_edit = Some((slot.row, item.id.clone())),
+                    Some(Icon::Remove) => delete_id = Some((slot.row, item.id.clone())),
+                    Some(Icon::Hide) => set_hidden = Some((slot.row, item.id.clone(), true)),
+                    Some(Icon::Unhide) => set_hidden = Some((slot.row, item.id.clone(), false)),
+                    Some(Icon::Keep) => keep = Some((slot.row, item.id.clone())),
+                    Some(_) => pin_toggle = Some((slot.row, item.id.clone())),
                     None => {
                         if out.response.double_clicked() {
                             launch_row = Some(slot.row);
@@ -1483,12 +1526,13 @@ impl SwivlApp {
         if let Some(row) = launch_row {
             self.selected_idx = row;
             if hidden_view || review {
-                set_hidden = self.selected_app().map(|a| (a.id.clone(), review));
+                set_hidden = self.selected_app().map(|a| (row, a.id.clone(), review));
             } else {
                 self.launch_available_by_filtered_idx(row);
             }
         }
-        if let Some(id) = open_edit {
+        if let Some((row, id)) = open_edit {
+            self.selected_idx = row;
             if let Some(item) = self.available.iter().find(|e| e.id == id) {
                 self.item_editor = Some((
                     item.id.clone(),
@@ -1499,32 +1543,28 @@ impl SwivlApp {
                 self.edit_focus_title = true;
             }
         }
-        if let Some(id) = delete_id {
-            let prev_row = self.selected_idx;
+        if let Some((acted_row, id)) = delete_id {
             self.available.retain(|e| e.id != id);
             self.config
                 .custom_items
                 .retain(|p| p.to_string_lossy().to_lowercase() != id.split('|').next().unwrap_or(""));
             save_config(&self.config);
             save_index_cache(&self.available);
-            self.refilter();
-            let len = self.filtered_available.len();
-            self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
-            self.scroll_to_selected = true;
+            self.refilter_keep_row(acted_row, false);
         }
-        if let Some((id, hide)) = set_hidden {
+        if let Some((acted_row, id, hide)) = set_hidden {
+            self.selected_idx = acted_row;
             self.set_hidden(&id, hide);
-        } else if let Some(id) = keep {
+        } else if let Some((acted_row, id)) = keep {
+            self.selected_idx = acted_row;
             self.keep_suggested(&id);
         }
-        if let Some(id) = pin_toggle {
-            let prev_row = self.selected_idx;
+        if let Some((acted_row, id)) = pin_toggle {
+            self.selected_idx = acted_row;
             self.toggle_pin(&id);
-            let len = self.filtered_available.len();
-            self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
-            self.scroll_to_selected = true;
         }
-        if let Some(id) = open_alias {
+        if let Some((acted_row, id)) = open_alias {
+            self.selected_idx = acted_row;
             let existing = self
                 .config
                 .aliases
@@ -1622,8 +1662,8 @@ impl SwivlApp {
         let many_desktops = self.desktops.len() > 1;
         self.deck_height = ui.available_height();
         let mut to_focus: Option<isize> = None;
-        let mut to_close: Option<isize> = None;
-        let mut to_rename: Option<(String, String)> = None;
+        let mut to_close: Option<(usize, isize)> = None;
+        let mut to_rename: Option<(usize, String, String)> = None;
         let mut clicked_row: Option<usize> = None;
         let mut focus_tint = None;
 
@@ -1671,9 +1711,9 @@ impl SwivlApp {
                     focus_tint = Some(out.tint);
                 }
                 match out.action {
-                    Some(Icon::Dismiss) => to_close = Some(w.hwnd),
+                    Some(Icon::Dismiss) => to_close = Some((slot.row, w.hwnd)),
                     Some(_) => {
-                        to_rename = Some((format!("hwnd:{}", w.hwnd), title.to_string()));
+                        to_rename = Some((slot.row, format!("hwnd:{}", w.hwnd), title.to_string()));
                     }
                     None => {
                         if out.response.clicked() {
@@ -1692,17 +1732,15 @@ impl SwivlApp {
                 self.tray.hide();
             }
         }
-        if let Some(hwnd) = to_close {
-            let prev_row = self.selected_idx;
+        if let Some((acted_row, hwnd)) = to_close {
             close_window(hwnd);
+            self.recently_closed.push((hwnd, std::time::Instant::now()));
             self.running.retain(|r| r.hwnd != hwnd);
-            self.refilter();
-            let len = self.filtered_running.len();
-            self.selected_idx = if len == 0 { 0 } else { prev_row.min(len - 1) };
-            self.scroll_to_selected = true;
+            self.refilter_keep_row(acted_row, false);
         }
-        if let Some(pair) = to_rename {
-            self.rename_editor = Some(pair);
+        if let Some((acted_row, key, cur_title)) = to_rename {
+            self.selected_idx = acted_row;
+            self.rename_editor = Some((key, cur_title));
         }
         focus_tint
     }

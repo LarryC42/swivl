@@ -33,9 +33,11 @@ pub enum Icon {
     Restore,
     Close,
     Dismiss,
+    Remove,
     Pin,
     Unpin,
     Edit,
+    EditItem,
     Alias,
     /// Hide an app from the Apps list.
     Hide,
@@ -60,10 +62,12 @@ impl Icon {
             Self::Max => ("Maximize Swivl", "F11", INK_DIM),
             Self::Restore => ("Restore window size", "F11", INK_DIM),
             Self::Close => ("Hide in system tray", "Alt+F4", ACCENT_RED),
-            Self::Dismiss => ("Close selected window", "Del", ACCENT_RED),
+            Self::Dismiss => ("Close window", "Ctrl+Del", ACCENT_RED),
+            Self::Remove => ("Delete item", "Ctrl+Del", ACCENT_RED),
             Self::Pin => ("Pin app", "Ctrl+P", ACCENT_GOLD),
             Self::Unpin => ("Unpin app", "Ctrl+P", ACCENT_GOLD),
             Self::Edit => ("Rename window", "F2", ACCENT_VIOLET),
+            Self::EditItem => ("Edit item", "Ctrl+E", ACCENT_VIOLET),
             Self::Alias => ("Edit launch aliases", "F2", ACCENT_CYAN),
             Self::Hide => ("Hide this app", "Ctrl+H", INK_DIM),
             Self::Unhide => ("Restore to Apps", "Enter", ACCENT_GREEN),
@@ -129,7 +133,7 @@ impl Icon {
                 line(vec2(-4., -7.), vec2(7., -7.));
                 line(vec2(7., -7.), vec2(7., 4.));
             }
-            Self::Close | Self::Dismiss => paint_close_icon(p, c, 17. * k, color),
+            Self::Close | Self::Dismiss | Self::Remove => paint_close_icon(p, c, 17. * k, color),
             Self::Pin | Self::Unpin => {
                 let pts = [
                     (-4., -9.),
@@ -155,7 +159,7 @@ impl Icon {
                 p.add(egui::Shape::line(pts.map(|(x, y)| rot(x, y)).to_vec(), s));
                 p.line_segment([rot(0., 2.), rot(0., 10.)], s);
             }
-            Self::Edit => {
+            Self::Edit | Self::EditItem => {
                 p.add(egui::Shape::closed_line(
                     [(-8., 8.), (-7., 3.), (4., -8.), (8., -4.), (-3., 7.)]
                         .map(|(x, y)| c + vec2(x, y))
