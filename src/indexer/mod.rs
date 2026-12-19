@@ -139,6 +139,7 @@ pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<Ap
             "cmd" => ItemKind::ScriptCmd,
             "bat" => ItemKind::ScriptBat,
             "ps1" => ItemKind::ScriptPs1,
+            "url" | "appref-ms" => ItemKind::Shortcut,
             _ => return None,
         };
         (
