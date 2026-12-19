@@ -618,7 +618,9 @@ impl SwivlApp {
                 self.resolve_suggestions(true);
                 return;
             }
-            if self.view == ActiveView::Available && ctx.input(|i| i.key_pressed(Key::F2)) {
+            if self.view == ActiveView::Available
+                && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::E))
+            {
                 if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
                     if let Some(item) = self.available.get(idx) {
                         self.item_editor = Some((
