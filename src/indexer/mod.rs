@@ -184,6 +184,7 @@ pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<Ap
     })
 }
 
+#[allow(dead_code)]
 fn merge_or_insert(
     entries: &mut Vec<AppEntry>,
     by_id: &mut HashMap<String, usize>,
@@ -213,6 +214,7 @@ fn merge_or_insert(
     }
 }
 
+#[allow(dead_code)]
 fn scan_folder_merged(
     dir: &Path,
     source: &'static str,
