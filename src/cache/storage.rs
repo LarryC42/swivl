@@ -40,6 +40,12 @@ pub fn load_index_cache(cfg: &UserConfig) -> Vec<AppEntry> {
         return Vec::new();
     };
     let mut items: Vec<AppEntry> = serde_json::from_str(&data).unwrap_or_default();
+    items.retain(|e| {
+        e.id.starts_with("winx:")
+            || e.id.starts_with("cpl:")
+            || e.path.to_string_lossy().starts_with("ms-settings:")
+            || e.path.exists()
+    });
     for item in &mut items {
         item.aliases = cfg.aliases.get(&item.id).cloned().unwrap_or_default();
         item.pinned = cfg.pinned.contains(&item.id);

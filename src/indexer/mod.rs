@@ -113,7 +113,12 @@ pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<Ap
     let ext_lower = ext.to_ascii_lowercase();
     let (resolved_path, args, working_dir, kind) = if ext_lower == "lnk" {
         if let Some(res) = crate::windows_os::lnk::read_lnk(path) {
-            let target = res.target.unwrap_or_else(|| path.to_path_buf());
+            let Some(target) = res.target else {
+                return None;
+            };
+            if !target.exists() {
+                return None;
+            }
             let target_ext = target
                 .extension()
                 .and_then(|e| e.to_str())
@@ -128,12 +133,7 @@ pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<Ap
             };
             (target, res.args, res.working_dir, k)
         } else {
-            (
-                path.to_path_buf(),
-                None,
-                path.parent().map(|p| p.to_path_buf()),
-                ItemKind::Shortcut,
-            )
+            return None;
         }
     } else {
         let k = match ext_lower.as_str() {
