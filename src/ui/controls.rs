@@ -26,6 +26,7 @@ pub enum Icon {
     Windows,
     Info,
     Scan,
+    Reset,
     Power,
     Min,
     Max,
@@ -53,6 +54,7 @@ impl Icon {
             Self::Windows => ("Running windows", "Ctrl+2", ACCENT_VIOLET),
             Self::Info => ("About Swivl and licenses", "F1", ACCENT_CYAN),
             Self::Scan => ("Scan & Reset", "F5", ACCENT_CYAN),
+            Self::Reset => ("Clear All / Reset", "Ctrl+Shift+R", ACCENT_RED),
             Self::Power => ("Power and session", "F12", ACCENT_RED),
             Self::Min => ("Minimize Swivl", "Ctrl+M", INK_DIM),
             Self::Max => ("Maximize Swivl", "F11", INK_DIM),
@@ -105,6 +107,14 @@ impl Icon {
             }
             Self::Scan => {
                 crate::ui::symbols::paint_restart_icon(p, c, 22. * k, color);
+            }
+            Self::Reset => {
+                // Hand-drawn trash/clear symbol
+                line(vec2(-7., -5.), vec2(7., -5.));
+                line(vec2(-3., -8.), vec2(3., -8.));
+                box_at(0., 2., 10., 12.);
+                line(vec2(-2., -1.), vec2(-2., 5.));
+                line(vec2(2., -1.), vec2(2., 5.));
             }
             Self::Info => {
                 p.circle_stroke(c, 9. * k, s);

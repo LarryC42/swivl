@@ -1847,7 +1847,7 @@ fn rich_3d_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool 
                             ui.add_space(8.0);
                             let (rst_rect, _) =
                                 ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
-                            if controls::icon_button_at(ui, rst_rect, Icon::Close, 1.) {
+                            if controls::icon_button_at(ui, rst_rect, Icon::Reset, 1.) {
                                 self.reset_all();
                                 close = true;
                             }
