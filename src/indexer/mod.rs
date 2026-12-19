@@ -92,7 +92,7 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
         }
     }
 
-    // Apply persisted usage stats & sort: pinned -> frequency -> MRU -> alphabetical
+    // Apply persisted usage stats & sort: pinned -> MRU -> alphabetical
     for item in &mut entries {
         if let Some(u) = cfg.usage.get(&item.id) {
             item.use_count = u.count;

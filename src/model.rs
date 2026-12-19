@@ -73,11 +73,9 @@ pub fn source_priority(source: &str) -> u8 {
 
 pub fn sort_available_entries(entries: &mut [AppEntry]) {
     entries.sort_by(|a, b| {
-        b.use_count
-            .cmp(&a.use_count)
+        b.pinned
+            .cmp(&a.pinned)
             .then_with(|| b.last_used.cmp(&a.last_used))
-            .then_with(|| source_priority(&a.source).cmp(&source_priority(&b.source)))
-            .then_with(|| b.pinned.cmp(&a.pinned))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
 }
@@ -344,4 +342,47 @@ fn clutter_is_recognised_without_catching_real_apps() {
     let mut wt = entry("wt", "C:\\b\\wt.exe", exe);
     wt.source = "PATH".into();
     assert!(!looks_like_clutter(&wt));
+}
+
+#[test]
+fn sort_available_entries_puts_pinned_then_mru_then_alphabetical() {
+    let make = |name: &str, source: &str, pinned: bool, use_count: u32, last_used: u64| AppEntry {
+        id: name.into(),
+        name: name.into(),
+        description: String::new(),
+        path: format!("C:\\apps\\{name}.exe").into(),
+        args: None,
+        working_dir: None,
+        source: source.into(),
+        kind: ItemKind::Executable,
+        is_console: false,
+        aliases: Vec::new(),
+        pinned,
+        use_count,
+        last_used,
+    };
+
+    let mut items = vec![
+        make("Zebra", "Taskbar", false, 0, 0),
+        make("alpha", "PATH", false, 0, 0),
+        make("Beta", "Start Menu", false, 10, 100),
+        make("Gamma", "PATH", false, 1, 200),
+        make("PinnedOld", "PATH", true, 0, 0),
+        make("PinnedRecent", "Start Menu", true, 0, 50),
+    ];
+
+    sort_available_entries(&mut items);
+
+    let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "PinnedRecent",
+            "PinnedOld",
+            "Gamma",
+            "Beta",
+            "alpha",
+            "Zebra",
+        ]
+    );
 }
