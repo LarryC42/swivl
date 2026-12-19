@@ -1,4 +1,4 @@
-use crate::model::{AppEntry, UserConfig};
+use crate::model::{sort_available_entries, AppEntry, UserConfig};
 use std::fs;
 use std::path::PathBuf;
 
@@ -43,12 +43,12 @@ pub fn load_index_cache(cfg: &UserConfig) -> Vec<AppEntry> {
     for item in &mut items {
         item.aliases = cfg.aliases.get(&item.id).cloned().unwrap_or_default();
         item.pinned = cfg.pinned.contains(&item.id);
+        if let Some(u) = cfg.usage.get(&item.id) {
+            item.use_count = u.count;
+            item.last_used = u.last_used;
+        }
     }
-    items.sort_by(|a, b| {
-        b.pinned
-            .cmp(&a.pinned)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+    sort_available_entries(&mut items);
     items
 }
 

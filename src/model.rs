@@ -44,6 +44,20 @@ pub struct AppEntry {
     pub is_console: bool,
     pub aliases: Vec<String>,
     pub pinned: bool,
+    #[serde(default)]
+    pub use_count: u32,
+    #[serde(default)]
+    pub last_used: u64,
+}
+
+pub fn sort_available_entries(entries: &mut [AppEntry]) {
+    entries.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| b.use_count.cmp(&a.use_count))
+            .then_with(|| b.last_used.cmp(&a.last_used))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
 }
 
 #[derive(Debug, Clone)]
@@ -70,8 +84,16 @@ pub struct VirtualDesktopInfo {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UsageStats {
+    pub count: u32,
+    pub last_used: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UserConfig {
     pub aliases: HashMap<String, Vec<String>>,
     pub pinned: Vec<String>,
     pub window_names: HashMap<String, String>,
+    #[serde(default)]
+    pub usage: HashMap<String, UsageStats>,
 }

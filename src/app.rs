@@ -1,7 +1,9 @@
 use crate::cache::icons::IconCache;
 use crate::cache::storage::{load_config, load_index_cache, save_config, save_index_cache};
 use crate::indexer::build_available_index;
-use crate::model::{ActiveView, AppEntry, RunningEntry, UserConfig, VirtualDesktopInfo};
+use crate::model::{
+    sort_available_entries, ActiveView, AppEntry, RunningEntry, UserConfig, VirtualDesktopInfo,
+};
 use crate::ui::about_modal::AboutModalState;
 use crate::ui::card::{paint_badge, paint_icon, show_3d_card, CARD_HEIGHT};
 use crate::ui::power_modal::PowerModalState;
@@ -133,27 +135,47 @@ impl SwivlApp {
         self.scroll_to_selected = true;
     }
 
-    fn launch_available_by_filtered_idx(&self, filtered_idx: usize) {
+    fn launch_available_by_filtered_idx(&mut self, filtered_idx: usize) {
         let Some(&idx) = self.filtered_available.get(filtered_idx) else {
             return;
         };
-        let Some(item) = self.available.get(idx) else {
+        let Some(item) = self.available.get(idx).cloned() else {
             return;
         };
         let path_str = item.path.to_string_lossy().to_string();
         if path_str.starts_with("ms-settings:") {
             let _ = Command::new("cmd").args(["/C", "start", &path_str]).spawn();
-            return;
+        } else {
+            let mut cmd = Command::new("cmd");
+            cmd.arg("/C").arg("start").arg("").arg(&item.path);
+            if let Some(args) = &item.args {
+                cmd.arg(args);
+            }
+            if let Some(dir) = &item.working_dir {
+                cmd.current_dir(dir);
+            }
+            let _ = cmd.spawn();
         }
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/C").arg("start").arg("").arg(&item.path);
-        if let Some(args) = &item.args {
-            cmd.arg(args);
+
+        // Record MRU / frequency usage so often-accessed items pop to the top
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let stats = self.config.usage.entry(item.id.clone()).or_default();
+        stats.count = stats.count.saturating_add(1);
+        stats.last_used = now;
+        let new_count = stats.count;
+
+        for entry in &mut self.available {
+            if entry.id == item.id {
+                entry.use_count = new_count;
+                entry.last_used = now;
+            }
         }
-        if let Some(dir) = &item.working_dir {
-            cmd.current_dir(dir);
-        }
-        let _ = cmd.spawn();
+        sort_available_entries(&mut self.available);
+        save_config(&self.config);
+        self.refilter();
     }
 
     fn toggle_pin(&mut self, id: &str) {
@@ -167,11 +189,7 @@ impl SwivlApp {
                 item.pinned = self.config.pinned.contains(&item.id);
             }
         }
-        self.available.sort_by(|a, b| {
-            b.pinned
-                .cmp(&a.pinned)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        sort_available_entries(&mut self.available);
         save_config(&self.config);
         self.refilter();
     }
@@ -261,7 +279,16 @@ impl SwivlApp {
 impl eframe::App for SwivlApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(rx) = &self.index_rx {
-            if let Ok(items) = rx.try_recv() {
+            if let Ok(mut items) = rx.try_recv() {
+                for item in &mut items {
+                    if let Some(u) = self.config.usage.get(&item.id) {
+                        item.use_count = u.count;
+                        item.last_used = u.last_used;
+                    }
+                    item.aliases = self.config.aliases.get(&item.id).cloned().unwrap_or_default();
+                    item.pinned = self.config.pinned.contains(&item.id);
+                }
+                sort_available_entries(&mut items);
                 self.available = items;
                 self.index_rx = None;
                 self.refilter();
@@ -490,6 +517,14 @@ impl SwivlApp {
                                     "PINNED",
                                     Color32::from_rgb(65, 50, 20),
                                     ACCENT_GOLD,
+                                );
+                            }
+                            if item.use_count > 0 {
+                                paint_badge(
+                                    ui,
+                                    &format!("{}x", item.use_count),
+                                    Color32::from_rgb(30, 48, 72),
+                                    ACCENT_CYAN,
                                 );
                             }
                             if item.is_console {

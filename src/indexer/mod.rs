@@ -1,4 +1,4 @@
-use crate::model::{AppEntry, ItemKind, UserConfig};
+use crate::model::{sort_available_entries, AppEntry, ItemKind, UserConfig};
 use crate::windows_os::lnk::resolve_lnk;
 use crate::windows_os::pe_inspect::is_console_executable;
 use std::collections::HashSet;
@@ -68,12 +68,14 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
     // 6. Windows+X Locations
     add_winx_entries(&mut entries, &mut seen, cfg);
 
-    // Sort: pinned first, then alphabetical
-    entries.sort_by(|a, b| {
-        b.pinned
-            .cmp(&a.pinned)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+    // Apply persisted usage stats & sort: pinned -> frequency -> MRU -> alphabetical
+    for item in &mut entries {
+        if let Some(u) = cfg.usage.get(&item.id) {
+            item.use_count = u.count;
+            item.last_used = u.last_used;
+        }
+    }
+    sort_available_entries(&mut entries);
 
     entries
 }
@@ -166,6 +168,8 @@ fn scan_folder(
             is_console,
             aliases,
             pinned,
+            use_count: 0,
+            last_used: 0,
         });
     }
 }
@@ -193,6 +197,8 @@ fn add_control_panel_entries(
                 is_console: false,
                 aliases: cfg.aliases.get(&id).cloned().unwrap_or_default(),
                 pinned: cfg.pinned.contains(&id),
+                use_count: 0,
+                last_used: 0,
             });
         }
     }
@@ -224,6 +230,8 @@ fn add_control_panel_entries(
                     is_console: false,
                     aliases: cfg.aliases.get(&id).cloned().unwrap_or_default(),
                     pinned: cfg.pinned.contains(&id),
+                    use_count: 0,
+                    last_used: 0,
                 });
             }
         }
@@ -266,6 +274,8 @@ fn add_winx_entries(
             is_console: exe.eq_ignore_ascii_case("powershell.exe"),
             aliases: cfg.aliases.get(&id_str).cloned().unwrap_or_default(),
             pinned: cfg.pinned.contains(&id_str),
+            use_count: 0,
+            last_used: 0,
         });
     }
 }
