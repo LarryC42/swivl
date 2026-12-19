@@ -44,8 +44,10 @@ pub fn load_index_cache(cfg: &UserConfig) -> Vec<AppEntry> {
         e.id.starts_with("winx:")
             || e.id.starts_with("cpl:")
             || e.path.to_string_lossy().starts_with("ms-settings:")
-            || e.path.exists()
+            || e.path.is_file()
     });
+    let mut seen = std::collections::HashSet::new();
+    items.retain(|e| seen.insert(e.id.clone()));
     for item in &mut items {
         item.aliases = cfg.aliases.get(&item.id).cloned().unwrap_or_default();
         item.pinned = cfg.pinned.contains(&item.id);
