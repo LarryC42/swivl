@@ -10,6 +10,7 @@ use windows::Win32::Storage::FileSystem::{
 pub struct FileInfo {
     pub description: String,
     pub product: String,
+    #[allow(dead_code)]
     pub company: String,
 }
 

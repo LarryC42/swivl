@@ -12,6 +12,7 @@ pub struct LnkInfo {
     pub target: Option<PathBuf>,
     pub args: Option<String>,
     pub working_dir: Option<PathBuf>,
+    #[allow(dead_code)]
     pub comment: Option<String>,
     pub icon: Option<(PathBuf, i32)>,
 }

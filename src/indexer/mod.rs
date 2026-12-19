@@ -1,5 +1,4 @@
 use crate::model::{sort_available_entries, source_priority, AppEntry, ItemKind, UserConfig};
-use crate::windows_os::lnk::read_lnk;
 use crate::windows_os::version::file_info;
 use crate::windows_os::pe_inspect::is_console_executable;
 use std::collections::{HashMap, HashSet};
@@ -412,6 +411,7 @@ fn add_store_apps(entries: &mut Vec<AppEntry>, seen: &mut HashSet<String>, cfg: 
     }
 }
 
+#[allow(dead_code)]
 fn same_words(text: &str, name: &str) -> bool {
     let norm = |s: &str| {
         s.trim_end_matches(".exe")
@@ -425,6 +425,7 @@ fn same_words(text: &str, name: &str) -> bool {
 }
 
 /// One line saying what an item is, without repeating its name.
+#[allow(dead_code)]
 fn describe(name: &str, comment: Option<String>, target: &Path, kind: ItemKind) -> String {
     let folder = || {
         target

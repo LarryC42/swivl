@@ -100,6 +100,7 @@ fn parse(data: &[u8]) -> Option<AppAlias> {
 }
 
 /// The app's name as the Start Menu shows it. Needs COM on the calling thread.
+#[allow(dead_code)]
 pub fn display_name(alias: &AppAlias) -> Option<String> {
     let path: Vec<u16> = alias
         .shell_path()
