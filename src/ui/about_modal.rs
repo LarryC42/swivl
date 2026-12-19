@@ -46,7 +46,7 @@ impl AboutModalState {
         }
 
         if self.icon_tex.is_none() {
-            let bytes = include_bytes!("../../sivel.ico");
+            let bytes = include_bytes!("../../swivl.ico");
             if let Ok(img) = image::load_from_memory(bytes) {
                 let rgba = img.into_rgba8();
                 let size = [rgba.width() as usize, rgba.height() as usize];

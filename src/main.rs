@@ -10,7 +10,7 @@ mod windows_os;
 use app::SwivlApp;
 
 fn load_app_icon() -> Option<egui::IconData> {
-    let bytes = include_bytes!("../sivel.ico");
+    let bytes = include_bytes!("../swivl.ico");
     let img = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (width, height) = img.dimensions();
     Some(egui::IconData {
