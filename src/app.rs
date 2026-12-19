@@ -107,6 +107,7 @@ pub struct SwivlApp {
     alias_editor: Option<(String, String)>,  // (app_id, input)
     rename_editor: Option<(String, String)>, // (exe_or_hwnd_key, input)
     item_editor: Option<(String, String, String, String)>, // (id, name, desc, args)
+    edit_focus_title: bool,
     scan_modal_open: bool,
     deck_apps: FocusList,
     deck_windows: FocusList,
@@ -159,6 +160,7 @@ impl SwivlApp {
             alias_editor: None,
             rename_editor: None,
             item_editor: None,
+            edit_focus_title: false,
             scan_modal_open: false,
             deck_apps: FocusList::default(),
             deck_windows: FocusList::default(),
@@ -625,6 +627,7 @@ impl SwivlApp {
                             item.description.clone(),
                             item.args.clone().unwrap_or_default(),
                         ));
+                        self.edit_focus_title = true;
                     }
                 }
             }
@@ -1459,6 +1462,7 @@ impl SwivlApp {
                     item.description.clone(),
                     item.args.clone().unwrap_or_default(),
                 ));
+                self.edit_focus_title = true;
             }
         }
         if let Some(id) = delete_id {
@@ -1784,11 +1788,14 @@ impl SwivlApp {
                             );
                             ui.add_space(12.0);
 
-                            for (label, val) in [
+                            for (idx, (label, val)) in [
                                 ("TITLE", &mut name),
                                 ("DESCRIPTION", &mut desc),
                                 ("PARAMETERS (ARGS)", &mut args),
-                            ] {
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
                                 ui.label(
                                     egui::RichText::new(label)
                                         .size(10.5)
@@ -1805,13 +1812,29 @@ impl SwivlApp {
                                     .corner_radius(egui::CornerRadius::same(8))
                                     .inner_margin(egui::Margin::symmetric(10, 6))
                                     .show(ui, |ui| {
-                                        ui.add_sized(
-                                            [ui.available_width(), 22.0],
-                                            TextEdit::singleline(val)
-                                                .frame(false)
-                                                .font(font(13.5))
-                                                .text_color(INK),
-                                        );
+                                        let mut out = TextEdit::singleline(val)
+                                            .frame(false)
+                                            .font(font(13.5))
+                                            .text_color(INK)
+                                            .desired_width(ui.available_width())
+                                            .show(ui);
+                                        let focus_now = idx == 0 && self.edit_focus_title;
+                                        if focus_now {
+                                            out.response.request_focus();
+                                            self.edit_focus_title = false;
+                                        }
+                                        if (focus_now || out.response.gained_focus())
+                                            && !val.is_empty()
+                                        {
+                                            let len = val.chars().count();
+                                            out.state.cursor.set_char_range(Some(
+                                                egui::text::CCursorRange::two(
+                                                    egui::text::CCursor::new(0),
+                                                    egui::text::CCursor::new(len),
+                                                ),
+                                            ));
+                                            out.state.store(ui.ctx(), out.response.id);
+                                        }
                                     });
                                 ui.add_space(8.0);
                             }
