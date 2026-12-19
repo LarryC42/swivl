@@ -30,10 +30,12 @@ Everything is reachable without the mouse.
 | `↑` / `↓`, `PgUp` / `PgDn` | Move the selection |
 | `Enter` | Open or switch to the selected item |
 | `Ctrl` + `P` | Pin or unpin |
+| `Ctrl` + `E` | Edit app title, description and launch parameters |
 | `Ctrl` + `H` | Hide the selected app |
 | `Ctrl` + `Shift` + `H` | Show hidden apps (`Enter` restores, `Esc` returns) |
+| `Ctrl` + `Del` | Delete the selected app entry or close the selected window |
 | `F2` | Set launch aliases or rename a window |
-| `F5` | Refresh the app list in the background |
+| `F5` | Scan & Reset options (Apps) or refresh open windows (Running) |
 | `F12` | Power menu |
 | `F1` | About and credits |
 | `Esc` | Clear the search, go back, or hide to the tray |
