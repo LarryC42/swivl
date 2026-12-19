@@ -1667,68 +1667,131 @@ impl SwivlApp {
             return;
         }
         let mut close = false;
-        egui::Window::new("Scan & Reset")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("swivl_scan_scrim"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
             .show(ctx, |ui| {
-                ui.set_min_width(340.0);
-                if ui
-                    .checkbox(&mut self.config.auto_scan, "Auto-scan on startup")
-                    .changed()
-                {
-                    save_config(&self.config);
+                let (rect, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                ui.painter().rect_filled(
+                    rect,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(4, 7, 14, 185),
+                );
+                if resp.clicked() {
+                    close = true;
                 }
-                ui.separator();
-                ui.label("Include sources when refreshing:");
-                let mut src_changed = false;
-                src_changed |= ui
-                    .checkbox(&mut self.config.scan_sources.taskbar, "Taskbar")
-                    .changed();
-                src_changed |= ui
-                    .checkbox(&mut self.config.scan_sources.pinned_start, "Pinned Start Menu")
-                    .changed();
-                src_changed |= ui
-                    .checkbox(&mut self.config.scan_sources.desktop, "Desktop")
-                    .changed();
-                src_changed |= ui
-                    .checkbox(&mut self.config.scan_sources.start_menu, "Start Menu")
-                    .changed();
-                src_changed |= ui
-                    .checkbox(&mut self.config.scan_sources.winx_cpl, "Win+X & Control Panel")
-                    .changed();
-                src_changed |= ui
-                    .checkbox(&mut self.config.scan_sources.path, "PATH")
-                    .changed();
-                if src_changed {
-                    save_config(&self.config);
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Refresh Scan Now").clicked() {
-                        self.available.retain(|e| match e.source.as_str() {
-                            "Taskbar" => self.config.scan_sources.taskbar,
-                            "Pinned Start Menu" => self.config.scan_sources.pinned_start,
-                            "Desktop" | "Public Desktop" => self.config.scan_sources.desktop,
-                            "Start Menu" => self.config.scan_sources.start_menu,
-                            "Win+X" | "Control Panel" => self.config.scan_sources.winx_cpl,
-                            "PATH" => self.config.scan_sources.path,
-                            _ => true,
-                        });
-                        self.refilter();
-                        if self.index_rx.is_none() {
-                            self.index_rx = Some(start_index(&self.config));
+            });
+
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            close = true;
+        }
+
+        egui::Area::new(egui::Id::new("swivl_scan_card"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(16, 20, 34))
+                    .stroke(egui::Stroke::new(
+                        1.2_f32,
+                        Color32::from_rgba_unmultiplied(
+                            ACCENT_CYAN.r(),
+                            ACCENT_CYAN.g(),
+                            ACCENT_CYAN.b(),
+                            120,
+                        ),
+                    ))
+                    .corner_radius(egui::CornerRadius::same(16))
+                    .shadow(egui::epaint::Shadow {
+                        offset: [0, 14],
+                        blur: 36,
+                        spread: 4,
+                        color: Color32::from_rgba_unmultiplied(0, 0, 0, 205),
+                    })
+                    .inner_margin(egui::Margin::symmetric(24, 20))
+                    .show(ui, |ui| {
+                        ui.set_width(360.0);
+                        ui.label(
+                            egui::RichText::new("SCAN & RESET")
+                                .size(16.0)
+                                .strong()
+                                .color(Color32::WHITE),
+                        );
+                        ui.label(
+                            egui::RichText::new("Choose startup scan behavior and indexed sources")
+                                .size(11.5)
+                                .color(INK_FAINT),
+                        );
+                        ui.add_space(10.0);
+                        if ui
+                            .checkbox(&mut self.config.auto_scan, "Auto-scan on startup")
+                            .changed()
+                        {
+                            save_config(&self.config);
                         }
-                        close = true;
-                    }
-                    if ui.button("Clear All / Reset").clicked() {
-                        self.reset_all();
-                        close = true;
-                    }
-                    if ui.button("Close").clicked() {
-                        close = true;
-                    }
-                });
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new("INCLUDE SOURCES")
+                                .size(10.5)
+                                .strong()
+                                .color(ACCENT_CYAN),
+                        );
+                        ui.add_space(4.0);
+                        let mut src_changed = false;
+                        src_changed |= ui
+                            .checkbox(&mut self.config.scan_sources.taskbar, "Taskbar")
+                            .changed();
+                        src_changed |= ui
+                            .checkbox(&mut self.config.scan_sources.pinned_start, "Pinned Start Menu")
+                            .changed();
+                        src_changed |= ui
+                            .checkbox(&mut self.config.scan_sources.desktop, "Desktop")
+                            .changed();
+                        src_changed |= ui
+                            .checkbox(&mut self.config.scan_sources.start_menu, "Start Menu")
+                            .changed();
+                        src_changed |= ui
+                            .checkbox(
+                                &mut self.config.scan_sources.winx_cpl,
+                                "Win+X & Control Panel",
+                            )
+                            .changed();
+                        src_changed |= ui
+                            .checkbox(&mut self.config.scan_sources.path, "PATH")
+                            .changed();
+                        if src_changed {
+                            save_config(&self.config);
+                        }
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            if controls::glass_button(ui, "Refresh", 96., ACCENT_CYAN).clicked() {
+                                self.available.retain(|e| match e.source.as_str() {
+                                    "Taskbar" => self.config.scan_sources.taskbar,
+                                    "Pinned Start Menu" => self.config.scan_sources.pinned_start,
+                                    "Desktop" | "Public Desktop" => self.config.scan_sources.desktop,
+                                    "Start Menu" => self.config.scan_sources.start_menu,
+                                    "Win+X" | "Control Panel" => self.config.scan_sources.winx_cpl,
+                                    "PATH" => self.config.scan_sources.path,
+                                    _ => true,
+                                });
+                                self.refilter();
+                                if self.index_rx.is_none() {
+                                    self.index_rx = Some(start_index(&self.config));
+                                }
+                                close = true;
+                            }
+                            ui.add_space(6.0);
+                            if controls::glass_button(ui, "Reset All", 96., ACCENT_RED).clicked() {
+                                self.reset_all();
+                                close = true;
+                            }
+                            ui.add_space(6.0);
+                            if controls::glass_button(ui, "Close", 84., INK_FAINT).clicked() {
+                                close = true;
+                            }
+                        });
+                    });
             });
         if close {
             self.scan_modal_open = false;
