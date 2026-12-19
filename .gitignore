@@ -1,5 +1,23 @@
+# Build output
 /target/
 /swivl.exe
 *.pdb
+*.rs.bk
+
+# Python caches from tools/
+__pycache__/
+*.pyc
+
+# Local settings and secrets
+.env
+.env.*
+*.local.json
+.claude/settings.local.json
+*.pem
+*.key
+
+# OS and editor files
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/

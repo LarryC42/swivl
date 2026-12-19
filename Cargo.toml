@@ -5,6 +5,7 @@ edition = "2021"
 description = "High-performance Windows launcher, Start Menu, Run, MRU Task Switcher, Virtual Desktop Manager, and Power menu"
 
 [dependencies]
+raw-window-handle = "0.6"
 eframe = "0.31"
 egui = "0.31"
 serde = { version = "1", features = ["derive"] }
@@ -22,10 +23,13 @@ winresource = "0.1"
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
     "Win32_System_Registry",
     "Win32_System_Shutdown",
     "Win32_System_Threading",

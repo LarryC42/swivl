@@ -22,8 +22,13 @@ fn load_app_icon() -> Option<egui::IconData> {
 
 fn main() -> eframe::Result<()> {
     env_logger::init();
+    if windows_os::tray::summon_existing() {
+        return Ok(());
+    }
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([820.0, 580.0])
+        .with_inner_size([880.0, 660.0])
+        .with_min_inner_size([720., 520.])
+        .with_decorations(false)
         .with_title("Swivl");
 
     if let Some(icon) = load_app_icon() {

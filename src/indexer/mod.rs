@@ -1,5 +1,6 @@
 use crate::model::{sort_available_entries, AppEntry, ItemKind, UserConfig};
-use crate::windows_os::lnk::resolve_lnk;
+use crate::windows_os::lnk::read_lnk;
+use crate::windows_os::version::file_info;
 use crate::windows_os::pe_inspect::is_console_executable;
 use std::collections::HashSet;
 use std::env;
@@ -66,9 +67,13 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
         scan_folder(&common_sm, "Start Menu", 4, &mut entries, &mut seen, cfg);
     }
 
+    // Store / MSIX apps have no shortcut files; the shell lists them instead.
+    add_store_apps(&mut entries, &mut seen, cfg);
+
     // 5. Control Panel & Win+X Locations
     add_winx_entries(&mut entries, &mut seen, cfg);
     add_control_panel_entries(&mut entries, &mut seen, cfg);
+    add_location_entries(&mut entries, &mut seen, cfg);
 
     // 6. System & User PATH
     if let Ok(path_var) = env::var("PATH") {
@@ -115,10 +120,12 @@ fn scan_folder(
             continue;
         };
         let ext_lower = ext.to_ascii_lowercase();
+        let mut comment = None;
         let (resolved_path, args, working_dir, kind) = if ext_lower == "lnk" {
-            if let Some(res) = resolve_lnk(path) {
-                let target_ext = res
-                    .target
+            let info = read_lnk(path).unwrap_or_default();
+            comment = info.comment;
+            if let Some(target) = info.target {
+                let target_ext = target
                     .extension()
                     .and_then(|e| e.to_str())
                     .map(|e| e.to_ascii_lowercase())
@@ -130,9 +137,14 @@ fn scan_folder(
                     "ps1" => ItemKind::ScriptPs1,
                     _ => ItemKind::Shortcut,
                 };
-                (res.target, res.args, res.working_dir, k)
+                (target, info.args, info.working_dir, k)
             } else {
-                (path.to_path_buf(), None, path.parent().map(|p| p.to_path_buf()), ItemKind::Shortcut)
+                (
+                    path.to_path_buf(),
+                    None,
+                    path.parent().map(|p| p.to_path_buf()),
+                    ItemKind::Shortcut,
+                )
             }
         } else {
             let k = match ext_lower.as_str() {
@@ -166,9 +178,28 @@ fn scan_folder(
         let aliases = cfg.aliases.get(&id).cloned().unwrap_or_default();
         let pinned = cfg.pinned.contains(&id);
 
+        // A Store alias is an empty stub; describe the app it starts instead.
+        let alias = (kind == ItemKind::Executable)
+            .then(|| crate::windows_os::appalias::resolve(&resolved_path))
+            .flatten();
+        let description = match &alias {
+            Some(alias) => {
+                let info = file_info(&alias.target).unwrap_or_default();
+                [
+                    info.product,
+                    crate::windows_os::appalias::display_name(alias).unwrap_or_default(),
+                    info.description,
+                ]
+                .into_iter()
+                .find(|c| !same_words(c, &name))
+                .unwrap_or_default()
+            }
+            None => describe(&name, comment, &resolved_path, kind),
+        };
         entries.push(AppEntry {
             id,
             name,
+            description,
             path: resolved_path,
             args,
             working_dir,
@@ -198,6 +229,7 @@ fn add_control_panel_entries(
             entries.push(AppEntry {
                 id: id.clone(),
                 name: "Control Panel".to_string(),
+                description: "Classic Windows settings and administrative tools".to_string(),
                 path: control_exe.clone(),
                 args: None,
                 working_dir: None,
@@ -228,9 +260,11 @@ fn add_control_panel_entries(
                 if !seen.insert(id.clone()) {
                     continue;
                 }
+                let (name, description) = applet_identity(stem, &path);
                 entries.push(AppEntry {
                     id: id.clone(),
-                    name: format!("Control Panel: {stem}"),
+                    name,
+                    description,
                     path: control_exe.clone(),
                     args: Some(path.to_string_lossy().to_string()),
                     working_dir: None,
@@ -252,19 +286,19 @@ fn add_winx_entries(
     seen: &mut HashSet<String>,
     cfg: &UserConfig,
 ) {
-    let winx_items: &[(&str, &str, &str)] = &[
-        ("winx:devmgmt", "Device Manager (Win+X)", "mmc.exe devmgmt.msc"),
-        ("winx:diskmgmt", "Disk Management (Win+X)", "mmc.exe diskmgmt.msc"),
-        ("winx:eventvwr", "Event Viewer (Win+X)", "mmc.exe eventvwr.msc"),
-        ("winx:taskmgr", "Task Manager (Win+X)", "taskmgr.exe"),
-        ("winx:compmgmt", "Computer Management (Win+X)", "mmc.exe compmgmt.msc"),
-        ("winx:settings", "Windows Settings (Win+X)", "ms-settings:"),
-        ("winx:terminal", "Windows Terminal (Win+X)", "wt.exe"),
-        ("winx:powershell", "PowerShell (Win+X)", "powershell.exe"),
-        ("winx:netconn", "Network Connections (Win+X)", "ncpa.cpl"),
+    let winx_items: &[(&str, &str, &str, &str)] = &[
+        ("winx:devmgmt", "Device Manager", "mmc.exe devmgmt.msc", "Inspect hardware and update drivers"),
+        ("winx:diskmgmt", "Disk Management", "mmc.exe diskmgmt.msc", "Partition, format and assign drives"),
+        ("winx:eventvwr", "Event Viewer", "mmc.exe eventvwr.msc", "Browse system and application logs"),
+        ("winx:taskmgr", "Task Manager", "taskmgr.exe", "Monitor processes, performance and startup apps"),
+        ("winx:compmgmt", "Computer Management", "mmc.exe compmgmt.msc", "Services, scheduler, users and storage in one console"),
+        ("winx:settings", "Windows Settings", "ms-settings:", "Personalise and configure Windows"),
+        ("winx:terminal", "Windows Terminal", "wt.exe", "Tabbed terminal for PowerShell, Command Prompt and WSL"),
+        ("winx:powershell", "PowerShell", "powershell.exe", "Windows PowerShell command line"),
+        ("winx:netconn", "Network Connections", "ncpa.cpl", "Adapters, Wi-Fi, Ethernet and VPN links"),
     ];
 
-    for (id, name, cmd) in winx_items {
+    for (id, name, cmd, description) in winx_items {
         let id_str = (*id).to_string();
         if !seen.insert(id_str.clone()) {
             continue;
@@ -275,6 +309,7 @@ fn add_winx_entries(
         entries.push(AppEntry {
             id: id_str.clone(),
             name: (*name).to_string(),
+            description: (*description).to_string(),
             path: PathBuf::from(exe),
             args,
             working_dir: None,
@@ -287,4 +322,219 @@ fn add_winx_entries(
             last_used: 0,
         });
     }
+}
+
+/// True when `text` adds nothing to `name` ("Antigravity" for "Antigravity (2)").
+fn add_store_apps(entries: &mut Vec<AppEntry>, seen: &mut HashSet<String>, cfg: &UserConfig) {
+    for (name, app_id) in crate::windows_os::appalias::installed_apps() {
+        let id = format!("app:{}", app_id.to_lowercase());
+        // A classic shortcut of the same name already covers this app.
+        if entries.iter().any(|e| e.name.eq_ignore_ascii_case(&name)) || !seen.insert(id.clone()) {
+            continue;
+        }
+        entries.push(AppEntry {
+            aliases: cfg.aliases.get(&id).cloned().unwrap_or_default(),
+            pinned: cfg.pinned.contains(&id),
+            id,
+            name,
+            description: String::new(),
+            path: PathBuf::from(format!("shell:AppsFolder\\{app_id}")),
+            args: None,
+            working_dir: None,
+            source: "Windows apps".to_string(),
+            kind: ItemKind::Shortcut,
+            is_console: false,
+            use_count: 0,
+            last_used: 0,
+        });
+    }
+}
+
+fn same_words(text: &str, name: &str) -> bool {
+    let norm = |s: &str| {
+        s.trim_end_matches(".exe")
+            .chars()
+            .filter(|c| c.is_alphabetic())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    let (text, name) = (norm(text), norm(name));
+    text.is_empty() || name.starts_with(&text)
+}
+
+/// One line saying what an item is, without repeating its name.
+fn describe(name: &str, comment: Option<String>, target: &Path, kind: ItemKind) -> String {
+    let folder = || {
+        target
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|f| f.to_string_lossy().to_string())
+            .unwrap_or_default()
+    };
+    // A `<name>.description` file beside a program is its author's own summary.
+    let sidecar = fs::read_to_string(target.with_extension("description"))
+        .ok()
+        .and_then(|s| s.lines().next().map(|l| l.trim().to_string()));
+    let mut candidates: Vec<String> = sidecar.into_iter().chain(comment).collect();
+    match kind {
+        ItemKind::Executable => {
+            if let Some(info) = file_info(target) {
+                candidates.extend([info.description, info.product, info.company]);
+            }
+        }
+        ItemKind::ScriptPs1 => candidates.push(format!("PowerShell script in {}", folder())),
+        ItemKind::ScriptCmd => candidates.push(format!("Command script in {}", folder())),
+        ItemKind::ScriptBat => candidates.push(format!("Batch script in {}", folder())),
+        _ => {}
+    }
+    candidates
+        .into_iter()
+        .find(|c| !same_words(c, name))
+        .unwrap_or_default()
+}
+
+/// Control Panel applets have cryptic file names; give them their real ones.
+fn applet_identity(stem: &str, path: &Path) -> (String, String) {
+    let known = match stem.to_ascii_lowercase().as_str() {
+        "appwiz" => Some(("Programs and Features", "Uninstall or change installed programs")),
+        "bthprops" => Some(("Bluetooth Devices", "Pair and manage Bluetooth devices")),
+        "desk" => Some(("Display Settings", "Resolution, scaling and monitor layout")),
+        "firewall" => Some(("Windows Defender Firewall", "Network protection and allowed apps")),
+        "hdwwiz" => Some(("Add Hardware", "Install legacy hardware and drivers")),
+        "inetcpl" => Some(("Internet Options", "Proxy, security zones and browsing defaults")),
+        "intl" => Some(("Region", "Date, time and number formats")),
+        "irprops" => Some(("Infrared", "Infrared file transfer options")),
+        "joy" => Some(("Game Controllers", "Calibrate and test joysticks and gamepads")),
+        "main" => Some(("Mouse Properties", "Pointer speed, buttons and cursors")),
+        "mmsys" => Some(("Sound", "Playback and recording devices")),
+        "ncpa" => Some(("Network Adapters", "Adapters, Wi-Fi, Ethernet and VPN links")),
+        "powercfg" => Some(("Power Options", "Power plans, sleep and lid behaviour")),
+        "sysdm" => Some(("System Properties", "Computer name, environment variables and restore")),
+        "tabletpc" => Some(("Pen and Touch", "Pen actions and touch gestures")),
+        "telephon" => Some(("Phone and Modem", "Dialling rules and modems")),
+        "timedate" => Some(("Date and Time", "Clock, time zone and internet time")),
+        "wscui" => Some(("Security and Maintenance", "Security status and maintenance alerts")),
+        _ => None,
+    };
+    if let Some((name, description)) = known {
+        return (name.to_string(), description.to_string());
+    }
+    let info = file_info(path).unwrap_or_default();
+    let name = [info.description, info.product]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches(" Control Panel Applet").to_string())
+        .unwrap_or_else(|| stem.to_string());
+    (name, "Control Panel applet".to_string())
+}
+
+/// Find the dirtle file manager on PATH or in the user's local bin.
+fn find_dirtle() -> Option<PathBuf> {
+    let on_path = env::var_os("PATH")
+        .into_iter()
+        .flat_map(|p| env::split_paths(&p).collect::<Vec<_>>());
+    let local = dirs::home_dir().map(|h| h.join(".local").join("bin"));
+    on_path
+        .chain(local)
+        .map(|dir| dir.join("dirtle.exe"))
+        .find(|p| p.is_file())
+}
+
+/// Well-known Windows folders, opened in dirtle (or Explorer without it).
+fn add_location_entries(
+    entries: &mut Vec<AppEntry>,
+    seen: &mut HashSet<String>,
+    cfg: &UserConfig,
+) {
+    let var = |name: &str| env::var_os(name).map(PathBuf::from);
+    let roaming = dirs::data_dir();
+    let start_menu = roaming
+        .as_ref()
+        .map(|d| d.join("Microsoft").join("Windows").join("Start Menu").join("Programs"));
+    let mut places: Vec<(&str, String, Option<PathBuf>, &str)> = vec![
+        ("home", "Home".into(), dirs::home_dir(), "Your user profile folder"),
+        ("desktop", "Desktop".into(), dirs::desktop_dir(), "Files and shortcuts on your desktop"),
+        ("documents", "Documents".into(), dirs::document_dir(), "Your documents library"),
+        ("downloads", "Downloads".into(), dirs::download_dir(), "Files saved from the web"),
+        ("pictures", "Pictures".into(), dirs::picture_dir(), "Photos and screenshots"),
+        ("music", "Music".into(), dirs::audio_dir(), "Your music library"),
+        ("videos", "Videos".into(), dirs::video_dir(), "Your video library"),
+        ("appdata", "AppData Roaming".into(), roaming, "Per-user application settings"),
+        ("localappdata", "AppData Local".into(), dirs::data_local_dir(), "Per-user application data and caches"),
+        ("temp", "Temp".into(), Some(env::temp_dir()), "Temporary files"),
+        ("startup", "Startup".into(), start_menu.as_ref().map(|d| d.join("Startup")), "Programs that run when you sign in"),
+        ("startmenu", "Start Menu Programs".into(), start_menu, "Your Start Menu shortcuts"),
+        ("public", "Public".into(), var("PUBLIC"), "Files shared with everyone on this PC"),
+        ("programfiles", "Program Files".into(), var("ProgramFiles"), "Installed 64-bit applications"),
+        ("programfilesx86", "Program Files (x86)".into(), var("ProgramFiles(x86)"), "Installed 32-bit applications"),
+        ("programdata", "ProgramData".into(), var("ProgramData"), "Application data shared by all users"),
+        ("windows", "Windows".into(), var("SystemRoot"), "The Windows system folder"),
+    ];
+    for letter in b'A'..=b'Z' {
+        let root = PathBuf::from(format!("{}:\\", letter as char));
+        if root.is_dir() {
+            places.push(("drive", format!("Drive {}:", letter as char), Some(root), "Browse this drive"));
+        }
+    }
+
+    let dirtle = find_dirtle();
+    for (key, name, folder, about) in places {
+        let Some(folder) = folder.filter(|f| f.is_dir()) else {
+            continue;
+        };
+        let id = if key == "drive" {
+            format!("location:{}", name.to_lowercase())
+        } else {
+            format!("location:{key}")
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        // A trailing backslash would escape the closing quote of the argument.
+        let arg = folder.to_string_lossy().trim_end_matches('\\').to_string();
+        let arg = if arg.ends_with(':') { format!("{arg}\\.") } else { arg };
+        let (path, args, description) = match &dirtle {
+            Some(exe) => (exe.clone(), Some(format!("\"{arg}\"")), format!("{about}  ·  opens in dirtle")),
+            None => (folder.clone(), None, about.to_string()),
+        };
+        entries.push(AppEntry {
+            id: id.clone(),
+            name,
+            description,
+            path,
+            args,
+            working_dir: Some(folder),
+            source: "Locations".to_string(),
+            kind: ItemKind::Location,
+            is_console: false,
+            aliases: cfg.aliases.get(&id).cloned().unwrap_or_default(),
+            pinned: cfg.pinned.contains(&id),
+            use_count: 0,
+            last_used: 0,
+        });
+    }
+}
+
+#[test]
+fn descriptions_never_echo_the_name() {
+    let root = PathBuf::from(env::var("SystemRoot").unwrap_or("C:\\Windows".into()));
+    let cmd = root.join("System32").join("cmd.exe");
+    let text = describe("cmd", None, &cmd, ItemKind::Executable);
+    assert!(!text.is_empty() && !same_words(&text, "cmd"), "{text}");
+    let shown = describe("Thing", Some("Does things".into()), &cmd, ItemKind::Executable);
+    assert_eq!(shown, "Does things");
+    assert!(same_words("Google Chrome", "google chrome.exe"));
+}
+
+#[test]
+fn common_locations_are_indexed_once() {
+    let (mut entries, mut seen) = (Vec::new(), HashSet::new());
+    let cfg = UserConfig::default();
+    add_location_entries(&mut entries, &mut seen, &cfg);
+    add_location_entries(&mut entries, &mut seen, &cfg);
+    let downloads: Vec<_> = entries.iter().filter(|e| e.id == "location:downloads").collect();
+    assert_eq!(downloads.len(), 1);
+    assert!(downloads[0].working_dir.as_ref().unwrap().is_dir());
+    assert!(entries.iter().all(|e| e.kind == ItemKind::Location));
+    assert!(entries.iter().any(|e| e.name == "Drive C:"));
 }

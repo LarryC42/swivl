@@ -3035,6 +3035,7 @@ dependencies = [
  "fuzzy-matcher",
  "image",
  "log",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "walkdir",

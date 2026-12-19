@@ -13,19 +13,21 @@ Swivl unifies five Windows workflows—**Start Menu**, **Run**, **Task Switcher*
   - **Virtualized Card List / Grid**: Smoothly scrolls through hundreds/thousands of items at 60+ FPS by rendering only visible cards.
   - **Virtual Desktop Strip (Running View)**: Horizontal strip of live/cached **virtual desktop thumbnails** at the top of the Running view, allowing one-click or hotkey switching.
 
-## Card Aesthetics ("Works of Art")
-Each item in both views is rendered as a structured, high-contrast card:
-- **Left**: Crisp, cached application/script/window icon (with subtle rounded container or glow on selection).
-- **Center**:
-  - **Primary Title**: Bold, clean typography (app name, custom window name, or executable name).
-  - **Subtitle / Path / Metadata**: Muted secondary text (e.g., full path, alias tags, window title, or executable source).
-- **Right (Badges & Actions)**:
-  - **Console Badge**: Distinct `[>_ CONSOLE]` pill on `.exe` / `.com` targets detected as console-subsystem binaries.
-  - **Script Badge**: Distinct icon/badge for `.cmd`, `.bat`, `.ps1`.
-  - **Favorite / Pin Indicator**: Star/pin icon for pinned items.
-  - **Virtual Desktop Badge (Running View)**: Pill showing which virtual desktop the window belongs to (e.g., `Desktop 2`).
-  - **Quick Action**: Subtle close button (`×`) on Running cards (or `Del` / `Ctrl+W` via keyboard).
-- **Selection State**: Highlighted border, subtle background elevation, and smooth keyboard navigation (`Up`/`Down`, `PageUp`/`PageDown`, `Enter` to launch/switch).
+## The Focus Deck
+Both views are one virtualized deck of glass cards on a gently curved stage (`ui/list.rs`, `ui/card.rs`, `ui/theme.rs`).
+- **Curved stage**: Cards narrow and dim with distance from the focused card, as if wrapped around a shallow cylinder. Only visible rows are laid out.
+- **Hero card**: The selected card swells into a taller hero with a large icon, a detail line, its action keys and an `Enter` hint. Neighbours stay compact and quiet; their action keys appear on hover.
+- **Glass slabs**: Every surface is a slab with a bevelled face, a visible lower edge (thickness), a rim light and a cast shadow. Wells (search, view switch) are the same slab inverted.
+- **Icons are part of the card**: Icons are extracted at 256px and resampled to the exact device-pixel size they are drawn at, so they are never scaled on screen. Each icon's dominant hue is computed once and lights its card: it pools in the glass around the icon, tints the rim and edge, and the hero icon casts a reflection on the slab.
+- **Ambient lighting**: The stage backdrop eases toward the focused item's colour, so the whole window shifts hue as the selection moves.
+- **Motion**: Selection glides (focus, hero growth and scroll are eased); cards are dealt in with a short stagger when Swivl is summoned or the view changes.
+
+## Card Content
+- **Title**: The app name, custom window name or window title.
+- **Subtitle**: What the item *is*: the shortcut's comment, the program's version-info description, or a `<name>.description` sidecar file. Never a path.
+- **Detail (hero only)**: Aliases, launch count, source and the one place a path is shown.
+- **Chips**: `CONSOLE`, script type, `FOLDER`, `CPL`, `WIN+X`; a desktop chip on Running cards only when more than one virtual desktop exists. Pinned items carry a gold pin.
+- **Footer**: A row of keycaps lists the keys that apply to the current view.
 
 ## Keyboard-First Ergonomics
 - `Tab`: Switch between **Available (Run)** and **Running** views.

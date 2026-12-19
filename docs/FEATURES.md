@@ -10,6 +10,18 @@
 
 ---
 
+- **Single Instance**: Only one Swivl runs at a time. Launching it again brings the running one forward and exits. (Debug builds use a separate identity so a development copy can run beside the installed one.)
+- **Escape**: Clears the search; with an empty search it hides Swivl to the tray.
+- **Power Dialog**: Options are cards in the app's own glass style. The selected one swells into a lit hero in its own colour with a description and an `Enter` key; the others stay dark and show their number key.
+
+- **Hiding Apps**:
+  - `Ctrl+H` (or the eye button on a card) hides the selected app from the Apps list and from search. Hidden ids persist in `config.json`.
+  - `Ctrl+Shift+H` (or the eye button beside About) opens the Hidden view: `Enter` restores the selected app, `Esc` returns to Apps.
+  - **Suggestions**: Swivl spots likely clutter (uninstallers, readmes, licenses, help files, website links) and marks the eye button with a gold dot. Nothing is hidden automatically. In the Hidden view a banner offers **Review** (`Ctrl+R`), **Hide all** (`Ctrl+Enter`) and **Keep all**. In review, `Enter` hides one, `Ctrl+K` keeps one, `Ctrl+Enter` hides all that remain, `Esc` goes back. Kept or restored apps are never suggested again.
+- **Windows (Store / MSIX) Apps**: Packaged apps have no shortcut files, so they are read from the shell's Applications folder (Settings, Calculator, Terminal, …) and launched through it.
+- **App Execution Aliases**: Stubs such as `wt`, `winget` or `python` in `WindowsApps` take their description and artwork from the packaged app they start (`wt` shows as Windows Terminal).
+- **Refresh (`F5`)**: Rescans apps on a background thread; the current list stays usable and the footer shows "Refreshing apps…" until the new list swaps in.
+
 ## 2. Available (Run) View
 - **Unified, Deduplicated Discovery**:
   - Desktop shortcuts & items
@@ -26,7 +38,14 @@
 - **Windows+X (Power User) Locations**:
   - Direct navigation/launching of Win+X destinations (e.g., Device Manager, Disk Management, Event Viewer, Task Manager, Terminal, Settings, Network Connections).
 - **Control Panel & Applets**:
-  - Navigate to Control Panel and launch individual Control Panel applets (`.cpl` / canonical names) directly.
+  - Navigate to Control Panel and launch individual Control Panel applets (`.cpl` / canonical names) directly. Applets are listed under their real names (e.g., "Programs and Features" rather than `appwiz`).
+- **Common Windows Locations**:
+  - Home, Desktop, Documents, Downloads, Pictures, Music, Videos, AppData (Roaming/Local), Temp, Startup, Start Menu Programs, Public, Program Files, ProgramData, Windows and each drive are indexed as `FOLDER` entries.
+  - They open in **dirtle** (`dirtle.exe <folder>`, found on `PATH` or in `~/.local/bin`); without dirtle they open in File Explorer.
+- **Exact Matches Lead**:
+  - When the query equals an item's name or one of its aliases (ignoring case), that item is listed first and selected, ahead of usage order. The same holds for window titles and custom window names in the Running view.
+- **Descriptions**:
+  - Every entry carries a one-line description taken from its shortcut comment, the program's version resource, or a `<name>.description` file beside the executable. Search matches descriptions as well as names and aliases.
 
 ---
 
@@ -43,6 +62,9 @@
 
 ---
 
+### Window Titles
+- A window whose title is only a program path (e.g. `C:\WINDOWS\System32\cmd.exe`) is shown by the program's name (`Cmd`).
+
 ## 4. Shutdown / Power Menu
 - **Accessible Anywhere**: Triggered via the labeled hotkey shown on both Available and Running screens.
 - **Power Actions**:
@@ -51,3 +73,8 @@
   - **Sign out**
   - **Update and shut down** (when Windows Update pending)
   - **Update and restart** (when Windows Update pending)
+
+## 5. About & Credits
+- **About (`F1`)**: Live 3D hero, version, author credit, live counts and the keyboard map.
+- **Credits (`Ctrl+L`)**: A film-style credit roll: Swivl, its author (Larry Charlton, with AI assistance), then every open-source package in the build. `Space` pauses, the wheel, drag or `Up`/`Down` scrub, and selecting a package opens its full license text. `Esc` steps back one level.
+- License data is embedded from `src/ui/notices.json` (regenerate with `tools/notices.py` after `Cargo.lock` changes).

@@ -45,7 +45,7 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     }
 
     if let Ok(owner) = GetWindow(hwnd, GW_OWNER) {
-        if !owner.is_invalid() && owner.0 != std::ptr::null_mut() {
+        if !owner.is_invalid() && !owner.0.is_null() {
             return TRUE;
         }
     }
@@ -87,6 +87,7 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         custom_name: None,
         exe_path,
         exe_name,
+        app_name: String::new(),
         desktop_index: None,
         desktop_name: None,
         mru_rank,
@@ -118,13 +119,13 @@ fn get_process_exe_path(pid: u32) -> Option<PathBuf> {
     }
 }
 
-pub fn focus_window(hwnd_val: isize) {
+pub fn focus_window(hwnd_val: isize) -> bool {
     unsafe {
         let hwnd = HWND(hwnd_val as *mut std::ffi::c_void);
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
-        let _ = SetForegroundWindow(hwnd);
+        SetForegroundWindow(hwnd).as_bool()
     }
 }
 
@@ -133,4 +134,56 @@ pub fn close_window(hwnd_val: isize) {
         let hwnd = HWND(hwnd_val as *mut std::ffi::c_void);
         let _ = PostMessageW(Some(hwnd), WM_CLOSE, Default::default(), Default::default());
     }
+}
+
+/// Ask the Windows shell to open the target, preserving shortcut arguments.
+/// A return value above 32 indicates that the shell accepted the request.
+pub fn launch(item: &crate::model::AppEntry) -> Result<(), isize> {
+    use windows::{
+        core::{HSTRING, PCWSTR},
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+    };
+    let target = HSTRING::from(item.path.as_os_str());
+    let args = item.args.as_deref().map(HSTRING::from);
+    let directory = item
+        .working_dir
+        .as_ref()
+        .map(|dir| HSTRING::from(dir.as_os_str()));
+    let optional = |value: &Option<HSTRING>| {
+        value
+            .as_ref()
+            .map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr()))
+    };
+    let code = unsafe {
+        ShellExecuteW(
+            None,
+            None,
+            &target,
+            optional(&args),
+            optional(&directory),
+            SW_SHOWNORMAL,
+        )
+    }
+    .0 as isize;
+    if code > 32 {
+        Ok(())
+    } else {
+        Err(code)
+    }
+}
+
+/// The program's own name for itself, falling back to a tidy file name.
+pub fn app_display_name(exe: &std::path::Path) -> String {
+    let stem = exe
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if stem.eq_ignore_ascii_case("ApplicationFrameHost") {
+        return "Windows app".into();
+    }
+    let info = super::version::file_info(exe).unwrap_or_default();
+    [info.description, info.product]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or(stem)
 }

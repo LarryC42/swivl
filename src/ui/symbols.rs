@@ -1,5 +1,5 @@
 use crate::ui::theme::{paint_radial_glow, ACCENT_CYAN, ACCENT_VIOLET};
-use egui::{Color32, Painter, Pos2, Shape, Stroke, Vec2};
+use egui::{Color32, Painter, Pos2, Stroke, Vec2};
 use std::f32::consts::{PI, TAU};
 
 /// Hand-drawn vector magnifying glass icon.
@@ -10,20 +10,10 @@ pub fn paint_search_icon(painter: &Painter, center: Pos2, size: f32, color: Colo
     painter.circle_stroke(lens_c, r, stroke);
     let handle_start = lens_c + Vec2::splat(r * 0.72);
     let handle_end = center + Vec2::splat(size * 0.38);
-    painter.line_segment([handle_start, handle_end], Stroke::new((size * 0.13).max(1.8), color));
-}
-
-/// Hand-drawn 4-point diamond sparkle for the About button.
-pub fn paint_sparkle_icon(painter: &Painter, center: Pos2, size: f32, color: Color32) {
-    let r_out = size * 0.44;
-    let r_in = size * 0.16;
-    let mut pts = Vec::with_capacity(8);
-    for i in 0..8 {
-        let angle = (i as f32) * (PI / 4.0) - PI / 2.0;
-        let r = if i % 2 == 0 { r_out } else { r_in };
-        pts.push(Pos2::new(center.x + angle.cos() * r, center.y + angle.sin() * r));
-    }
-    painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+    painter.line_segment(
+        [handle_start, handle_end],
+        Stroke::new((size * 0.13).max(1.8), color),
+    );
 }
 
 /// Hand-drawn classic Power icon (open circle arc + vertical stem).
@@ -117,7 +107,7 @@ pub fn paint_close_icon(painter: &Painter, center: Pos2, size: f32, color: Color
 
 /// Real-time 3D perspective-projected dual-ring gyroscopic spinner.
 pub fn paint_3d_spinner(painter: &Painter, center: Pos2, radius: f32, time: f64) {
-    let t = time as f32;
+    let t = time as f32 * 0.56;
     paint_radial_glow(
         painter,
         center,
@@ -126,7 +116,14 @@ pub fn paint_3d_spinner(painter: &Painter, center: Pos2, radius: f32, time: f64)
     );
 
     draw_spinner_ring(painter, center, radius, t * 2.1, t * 1.3, ACCENT_CYAN);
-    draw_spinner_ring(painter, center, radius * 0.74, -t * 1.7, t * 2.4, ACCENT_VIOLET);
+    draw_spinner_ring(
+        painter,
+        center,
+        radius * 0.74,
+        -t * 1.7,
+        t * 2.4,
+        ACCENT_VIOLET,
+    );
 
     // Glowing central core orb
     let pulse = 0.85 + 0.15 * (t * 4.0).sin();
@@ -155,18 +152,46 @@ fn draw_spinner_ring(
         let a0 = (i as f32 / segs as f32) * TAU;
         let a1 = ((i + 1) as f32 / segs as f32) * TAU;
 
-        let p0 = rot_xy([a0.cos() * radius, a0.sin() * radius * 0.4, a0.sin() * radius * 0.9], sx, cx, sy, cy);
-        let p1 = rot_xy([a1.cos() * radius, a1.sin() * radius * 0.4, a1.sin() * radius * 0.9], sx, cx, sy, cy);
+        let p0 = rot_xy(
+            [
+                a0.cos() * radius,
+                a0.sin() * radius * 0.4,
+                a0.sin() * radius * 0.9,
+            ],
+            sx,
+            cx,
+            sy,
+            cy,
+        );
+        let p1 = rot_xy(
+            [
+                a1.cos() * radius,
+                a1.sin() * radius * 0.4,
+                a1.sin() * radius * 0.9,
+            ],
+            sx,
+            cx,
+            sy,
+            cy,
+        );
 
         let z_mid = (p0[2] + p1[2]) * 0.5;
         let depth = ((z_mid + radius) / (2.0 * radius)).clamp(0.0, 1.0);
         let s0 = proj(p0, center, fov);
         let s1 = proj(p1, center, fov);
-        let alpha = (45.0 + depth * 205.0) as u8;
-        let width = (1.0 + depth * 1.8).max(1.2);
+        let width = radius * (0.085 + 0.13 * depth);
+        let face = color.lerp_to_gamma(Color32::WHITE, depth.powi(4) * 0.48);
         painter.line_segment(
             [s0, s1],
-            Stroke::new(width, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)),
+            Stroke::new(width, face.gamma_multiply(0.35 + depth * 0.65)),
+        );
+        let light = Vec2::splat(-width * 0.14);
+        painter.line_segment(
+            [s0 + light, s1 + light],
+            Stroke::new(
+                width * 0.32,
+                Color32::from_white_alpha((155. * depth) as u8),
+            ),
         );
     }
 }

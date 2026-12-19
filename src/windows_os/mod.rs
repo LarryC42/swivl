@@ -1,5 +1,9 @@
+pub mod appalias;
 pub mod lnk;
 pub mod pe_inspect;
 pub mod power;
 pub mod tasks;
 pub mod virtual_desktop;
+pub mod summon;
+pub mod tray;
+pub mod version;

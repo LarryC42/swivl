@@ -1,0 +1,414 @@
+use super::symbols::{paint_close_icon, paint_power_icon};
+use super::theme::*;
+use egui::{
+    vec2, Color32, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, ViewportCommand,
+};
+
+pub fn tip(response: &Response, description: &str, shortcut: &str) {
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), description)
+    });
+    response.clone().on_hover_ui_at_pointer(|ui| {
+        ui.horizontal(|ui| {
+            ui.add_space(2.);
+            ui.label(RichText::new(description).font(font(13.)).color(INK));
+            ui.add_space(4.);
+            let (r, _) = ui.allocate_exact_size(vec2(0., 22.), Sense::hover());
+            let w = paint_keycap(ui, r.left_center(), shortcut, 1.);
+            ui.add_space(w + 2.);
+        });
+    });
+}
+
+#[derive(Clone, Copy)]
+pub enum Icon {
+    Apps,
+    Windows,
+    Info,
+    Power,
+    Min,
+    Max,
+    Restore,
+    Close,
+    Dismiss,
+    Pin,
+    Unpin,
+    Edit,
+    Alias,
+    /// Hide an app from the Apps list.
+    Hide,
+    /// Put a hidden app back.
+    Unhide,
+    /// Browse hidden apps.
+    Hidden,
+    /// Keep a suggested app visible.
+    Keep,
+}
+
+impl Icon {
+    fn details(self) -> (&'static str, &'static str, Color32) {
+        match self {
+            Self::Apps => ("Available apps", "Ctrl+1", ACCENT_CYAN),
+            Self::Windows => ("Running windows", "Ctrl+2", ACCENT_VIOLET),
+            Self::Info => ("About Swivl and licenses", "F1", ACCENT_CYAN),
+            Self::Power => ("Power and session", "F12", ACCENT_RED),
+            Self::Min => ("Minimize Swivl", "Ctrl+M", INK_DIM),
+            Self::Max => ("Maximize Swivl", "F11", INK_DIM),
+            Self::Restore => ("Restore window size", "F11", INK_DIM),
+            Self::Close => ("Hide in system tray", "Alt+F4", ACCENT_RED),
+            Self::Dismiss => ("Close selected window", "Del", ACCENT_RED),
+            Self::Pin => ("Pin app", "Ctrl+P", ACCENT_GOLD),
+            Self::Unpin => ("Unpin app", "Ctrl+P", ACCENT_GOLD),
+            Self::Edit => ("Rename window", "F2", ACCENT_VIOLET),
+            Self::Alias => ("Edit launch aliases", "F2", ACCENT_CYAN),
+            Self::Hide => ("Hide this app", "Ctrl+H", INK_DIM),
+            Self::Unhide => ("Restore to Apps", "Enter", ACCENT_GREEN),
+            Self::Hidden => ("Hidden apps", "Ctrl+Shift+H", INK_DIM),
+            Self::Keep => ("Keep this app visible", "Ctrl+K", ACCENT_GREEN),
+        }
+    }
+    fn draw(self, p: &egui::Painter, c: egui::Pos2, color: Color32) {
+        self.draw_scaled(p, c, color, 0.9);
+    }
+    pub fn draw_scaled(self, p: &egui::Painter, c: egui::Pos2, color: Color32, k: f32) {
+        let s = Stroke::new(1.6_f32, color);
+        let vec2 = |x: f32, y: f32| egui::vec2(x * k, y * k);
+        let line = |a, b| {
+            p.line_segment([c + a, c + b], s);
+        };
+        let box_at = |x, y, w, h| {
+            p.rect_stroke(
+                Rect::from_center_size(c + vec2(x, y), vec2(w, h)),
+                2.,
+                s,
+                StrokeKind::Middle,
+            );
+        };
+        match self {
+            Self::Apps => {
+                for x in [-5., 5.] {
+                    for y in [-5., 5.] {
+                        p.rect_filled(
+                            Rect::from_center_size(c + vec2(x, y), vec2(7.5, 7.5)),
+                            2.,
+                            color,
+                        );
+                    }
+                }
+            }
+            Self::Windows => {
+                box_at(-2., 2., 15., 12.);
+                line(vec2(-5., -8.), vec2(9., -8.));
+                line(vec2(9., -8.), vec2(9., 4.));
+            }
+            Self::Info => {
+                p.circle_stroke(c, 9. * k, s);
+                p.circle_filled(c - vec2(0., 4.), 1.3 * k, color);
+                line(vec2(0., 0.), vec2(0., 5.));
+            }
+            Self::Power => paint_power_icon(p, c, 22. * k, color),
+            Self::Min => line(vec2(-6., 0.), vec2(6., 0.)),
+            Self::Max => box_at(0., 0., 13., 13.),
+            Self::Restore => {
+                box_at(-2., 2., 11., 11.);
+                line(vec2(-4., -7.), vec2(7., -7.));
+                line(vec2(7., -7.), vec2(7., 4.));
+            }
+            Self::Close | Self::Dismiss => paint_close_icon(p, c, 17. * k, color),
+            Self::Pin | Self::Unpin => {
+                let pts = [
+                    (-4., -9.),
+                    (4., -9.),
+                    (4., -7.),
+                    (3., -7.),
+                    (3., -1.),
+                    (6., 2.),
+                    (-6., 2.),
+                    (-3., -1.),
+                    (-3., -7.),
+                    (-4., -7.),
+                    (-4., -9.),
+                ];
+                let rot = |x: f32, y: f32| c + vec2(0.8 * x - 0.6 * y - 1., 0.6 * x + 0.8 * y - 1.);
+                if matches!(self, Self::Unpin) {
+                    p.add(egui::Shape::convex_polygon(
+                        vec![rot(-3., -8.), rot(3., -8.), rot(3., 2.), rot(-3., 2.)],
+                        color,
+                        Stroke::NONE,
+                    ));
+                }
+                p.add(egui::Shape::line(pts.map(|(x, y)| rot(x, y)).to_vec(), s));
+                p.line_segment([rot(0., 2.), rot(0., 10.)], s);
+            }
+            Self::Edit => {
+                p.add(egui::Shape::closed_line(
+                    [(-8., 8.), (-7., 3.), (4., -8.), (8., -4.), (-3., 7.)]
+                        .map(|(x, y)| c + vec2(x, y))
+                        .to_vec(),
+                    s,
+                ));
+                line(vec2(1., -5.), vec2(5., -1.));
+                line(vec2(1., 8.), vec2(8., 8.));
+            }
+            Self::Hide | Self::Unhide | Self::Hidden | Self::Keep => {
+                // An eye: two lids meeting at the corners, and a pupil.
+                let lid = |sign: f32| {
+                    (0..=12)
+                        .map(|i| {
+                            let u = i as f32 / 12. * 2. - 1.;
+                            c + vec2(u * 9., sign * 5.2 * (1. - u * u))
+                        })
+                        .collect::<Vec<_>>()
+                };
+                p.add(egui::Shape::line(lid(-1.), s));
+                p.add(egui::Shape::line(lid(1.), s));
+                p.circle_filled(c, 2.4 * k, color);
+                if !matches!(self, Self::Unhide | Self::Keep) {
+                    line(vec2(-7., 7.), vec2(7., -7.));
+                }
+            }
+            Self::Alias => {
+                p.add(egui::Shape::closed_line(
+                    [(-8., -8.), (0., -8.), (9., 1.), (1., 9.), (-8., 0.)]
+                        .map(|(x, y)| c + vec2(x, y))
+                        .to_vec(),
+                    s,
+                ));
+                p.circle_filled(c - vec2(4., 4.), 1.6 * k, color);
+            }
+        }
+    }
+}
+
+pub fn button(ui: &mut Ui, icon: Icon) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+    icon_button_at(ui, rect, icon, 1.)
+}
+
+/// A glass key with an engraved glyph. `opacity` lets cards fade their
+/// actions in; a faded button cannot be pressed.
+pub fn icon_button_at(ui: &mut Ui, rect: Rect, icon: Icon, opacity: f32) -> bool {
+    let (label, key, accent) = icon.details();
+    let caption = matches!(icon, Icon::Min | Icon::Max | Icon::Restore | Icon::Close);
+    let live = opacity > 0.5;
+    let response = ui.interact(
+        rect,
+        ui.id().with(("icon_button", rect.min.x as i32, rect.min.y as i32)),
+        if live { Sense::click() } else { Sense::hover() },
+    );
+    let hover = response.hovered() && live;
+    let down = response.is_pointer_button_down_on();
+    let lift = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("rise"), hover, 0.1);
+    let p = ui.painter();
+    if caption {
+        // Window controls stay flat until touched.
+        if lift > 0. {
+            p.rect_filled(rect.shrink(2.), 9., fade(accent, 0.22 * lift));
+        }
+        icon.draw(p, rect.center(), mix(INK_DIM, Color32::WHITE, lift));
+    } else {
+        let face = rect.translate(vec2(0., if down { 1.5 } else { -1.5 * lift }));
+        let mut slab = Slab::new(
+            face,
+            11.,
+            fade(mix(Color32::from_rgb(30, 38, 58), accent, 0.1 + 0.22 * lift), opacity),
+        );
+        slab.rim_top = fade(mix(Color32::from_white_alpha(60), accent, 0.5 * lift), opacity);
+        slab.rim_bottom = fade(accent, (0.1 + 0.3 * lift) * opacity);
+        slab.edge = fade(Color32::from_rgb(6, 9, 17), opacity);
+        slab.thickness = if down { 1. } else { 3. + lift };
+        slab.shadow = (8. + 6. * lift, 3. + 2. * lift, 0.35 * opacity);
+        slab.glow = (lift > 0.01).then(|| fade(accent, 0.28 * lift * opacity));
+        paint_slab(p, &slab);
+        icon.draw(
+            p,
+            face.center(),
+            fade(mix(mix(accent, INK, 0.45), Color32::WHITE, lift), opacity),
+        );
+    }
+    if live {
+        tip(&response, label, key);
+    }
+    response.clicked()
+}
+
+/// Apps / Windows switch: one recessed track with a glowing thumb that
+/// slides between the two views.
+pub fn view_switch(ui: &mut Ui, active: usize, counts: [usize; 2]) -> Option<usize> {
+    let seg = vec2(126., 36.);
+    let (track, _) = ui.allocate_exact_size(vec2(seg.x * 2. + 6., seg.y + 6.), Sense::hover());
+    let mut well = Slab::new(track, 14., Color32::from_rgb(7, 10, 18));
+    well.top = Color32::from_rgb(4, 6, 12);
+    well.bottom = Color32::from_rgb(13, 17, 29);
+    well.rim_top = Color32::from_black_alpha(160);
+    well.rim_bottom = Color32::from_white_alpha(34);
+    well.thickness = 0.;
+    well.shadow = (0., 0., 0.);
+    paint_slab(ui.painter(), &well);
+
+    let slide = ui
+        .ctx()
+        .animate_value_with_time(ui.id().with("view_thumb"), active as f32, 0.16);
+    let accent = mix(ACCENT_CYAN, ACCENT_VIOLET, slide);
+    let thumb = Rect::from_min_size(track.min + vec2(3. + seg.x * slide, 2.), seg);
+    let mut slab = Slab::new(thumb, 12., mix(Color32::from_rgb(30, 40, 64), accent, 0.3));
+    slab.rim_top = mix(Color32::from_white_alpha(120), accent, 0.5);
+    slab.rim_bottom = fade(accent, 0.5);
+    slab.thickness = 3.;
+    slab.glow = Some(fade(accent, 0.32));
+    slab.wash = Some((thumb.center_bottom(), seg.x * 0.6, fade(accent, 0.5)));
+    paint_slab(ui.painter(), &slab);
+
+    let mut clicked = None;
+    for (i, (icon, label)) in [(Icon::Apps, "Apps"), (Icon::Windows, "Windows")]
+        .into_iter()
+        .enumerate()
+    {
+        let rect = Rect::from_min_size(track.min + vec2(3. + seg.x * i as f32, 3.), seg);
+        let response = ui.interact(rect, ui.id().with(("view", i)), Sense::click());
+        let on = 1. - (slide - i as f32).abs().min(1.);
+        let ink = mix(INK_DIM, Color32::WHITE, on.max(if response.hovered() { 0.6 } else { 0. }));
+        let p = ui.painter();
+        let scale = ui.ctx().pixels_per_point();
+        let snap = |v: f32| (v * scale).round() / scale;
+        icon.draw_scaled(p, egui::pos2(snap(rect.left() + 22.), snap(rect.center().y - 1.)), ink, 0.78);
+        let name = line(ui, label, font_bold(13.5), ink, 80.);
+        let count = line(ui, &counts[i].to_string(), font(12.), fade(ink, 0.62), 60.);
+        let x = rect.left() + 38.;
+        let name_w = name.size().x;
+        p.galley(egui::pos2(x, rect.center().y - name.size().y * 0.5 - 1.), name, ink);
+        p.galley(
+            egui::pos2(x + name_w + 7., rect.center().y - count.size().y * 0.5 - 0.5),
+            count,
+            ink,
+        );
+        let (tip_label, key, _) = icon.details();
+        tip(&response, tip_label, key);
+        if response.clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
+/// A raised glass button with a text label.
+pub fn glass_button(ui: &mut Ui, label: &str, width: f32, accent: Color32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 36.), Sense::click());
+    let lift = ui
+        .ctx()
+        .animate_bool_with_time(resp.id.with("lift"), resp.hovered(), 0.1);
+    let down = resp.is_pointer_button_down_on();
+    let face = rect.translate(vec2(0., if down { 1.5 } else { -1.5 * lift }));
+    let mut slab = Slab::new(
+        face,
+        11.,
+        mix(Color32::from_rgb(28, 35, 54), accent, 0.2 + 0.2 * lift),
+    );
+    slab.rim_top = mix(Color32::from_white_alpha(70), accent, 0.45 + 0.4 * lift);
+    slab.rim_bottom = fade(accent, 0.3 + 0.3 * lift);
+    slab.thickness = if down { 1. } else { 3. + lift };
+    slab.shadow = (9. + 6. * lift, 3. + 2. * lift, 0.4);
+    slab.glow = (lift > 0.01).then(|| fade(accent, 0.3 * lift));
+    paint_slab(ui.painter(), &slab);
+    ui.painter().text(
+        face.center() - vec2(0., 0.5),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font_bold(13.),
+        mix(INK, Color32::WHITE, lift),
+    );
+    resp
+}
+
+pub fn maximize(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(ViewportCommand::Maximized(
+        !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
+    ));
+}
+
+pub fn window_buttons(ui: &mut Ui) {
+    if button(ui, Icon::Close) {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+    }
+    let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+    if button(ui, if max { Icon::Restore } else { Icon::Max }) {
+        maximize(ui.ctx());
+    }
+    if button(ui, Icon::Min) {
+        ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+}
+
+pub fn resize(ui: &mut Ui) {
+    use egui::{CursorIcon as C, ResizeDirection as D};
+    if ui.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    let screen = ui.ctx().screen_rect();
+    let Some(p) = ui.input(|i| i.pointer.hover_pos()) else {
+        return;
+    };
+    let x = if p.x < 6. {
+        -1
+    } else if p.x > screen.right() - 6. {
+        1
+    } else {
+        0
+    };
+    let y = if p.y < 6. {
+        -1
+    } else if p.y > screen.bottom() - 6. {
+        1
+    } else {
+        0
+    };
+    let (direction, cursor) = match (x, y) {
+        (-1, -1) => (D::NorthWest, C::ResizeNwSe),
+        (1, 1) => (D::SouthEast, C::ResizeNwSe),
+        (-1, 1) => (D::SouthWest, C::ResizeNeSw),
+        (1, -1) => (D::NorthEast, C::ResizeNeSw),
+        (-1, 0) => (D::West, C::ResizeHorizontal),
+        (1, 0) => (D::East, C::ResizeHorizontal),
+        (0, -1) => (D::North, C::ResizeVertical),
+        (0, 1) => (D::South, C::ResizeVertical),
+        _ => return,
+    };
+    ui.ctx().set_cursor_icon(cursor);
+    if ui.input(|i| i.pointer.primary_pressed()) {
+        ui.ctx()
+            .send_viewport_cmd(ViewportCommand::BeginResize(direction));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hover_describes_the_action_and_shortcut() {
+        let ctx = egui::Context::default();
+        apply_swivl_theme(&ctx);
+        let mut labels = Vec::new();
+        for frame in 0..30 {
+            let input = egui::RawInput {
+                time: Some(frame as f64 / 30.),
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(720., 520.))),
+                events: vec![egui::Event::PointerMoved(egui::pos2(26., 26.))],
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    button(ui, Icon::Edit);
+                });
+            });
+            for shape in output.shapes {
+                if let egui::Shape::Text(text) = shape.shape {
+                    labels.push(text.galley.text().to_string());
+                }
+            }
+        }
+        assert!(labels.iter().any(|t| t == "Rename window"), "{labels:?}");
+        assert!(labels.iter().any(|t| t == "F2"));
+    }
+}
