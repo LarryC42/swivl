@@ -130,6 +130,8 @@ pub struct UserConfig {
     pub usage: HashMap<String, UsageStats>,
     #[serde(default)]
     pub window: Option<WindowGeometry>,
+    #[serde(default)]
+    pub custom_items: Vec<PathBuf>,
     /// Ids of apps kept out of the Apps list.
     #[serde(default)]
     pub hidden: Vec<String>,
@@ -209,6 +211,14 @@ pub const COMMAND_LINE_TOOLS: &[&str] = &[
     "zeroclaw",
 ];
 
+/// True when the path sits under the Windows folder, e.g. `C:\Windows\System32\xcopy.exe`.
+fn in_windows_folder(path: &std::path::Path) -> bool {
+    use std::path::Component;
+    path.components()
+        .find(|c| !matches!(c, Component::Prefix(_) | Component::RootDir))
+        .is_some_and(|c| c.as_os_str().eq_ignore_ascii_case("windows"))
+}
+
 /// Start Menu filler nobody launches on purpose: uninstallers, readmes,
 /// licenses, help files and links to websites.
 pub fn looks_like_clutter(item: &AppEntry) -> bool {
@@ -216,8 +226,12 @@ pub fn looks_like_clutter(item: &AppEntry) -> bool {
         return false;
     }
     let name = item.name.to_lowercase();
-    if item.source == "PATH" && COMMAND_LINE_TOOLS.contains(&name.as_str()) {
-        return true;
+    if COMMAND_LINE_TOOLS.contains(&name.as_str()) {
+        // Tools installed under the Windows folder (System32 and friends) are
+        // clutter wherever they were indexed from; elsewhere only PATH entries count.
+        if item.source == "PATH" || in_windows_folder(&item.path) {
+            return true;
+        }
     }
     let phrases = [
         "uninstall", "uninst", "readme", "read me", "license", "licence", "eula",
@@ -275,12 +289,18 @@ fn clutter_is_recognised_without_catching_real_apps() {
         assert!(!looks_like_clutter(&entry(name, path, exe)), "{name}");
     }
     assert!(!looks_like_clutter(&entry("Help", "C:\\x", ItemKind::Location)));
-    // Command-line tools are only clutter when they were found on PATH.
+    // Command-line tools are clutter when found on PATH or under the Windows folder.
     let mut xcopy = entry("xcopy", "C:\\Windows\\system32\\xcopy.exe", exe);
     xcopy.source = "PATH".into();
     assert!(looks_like_clutter(&xcopy));
     xcopy.source = "Start Menu".into();
-    assert!(!looks_like_clutter(&xcopy));
+    assert!(looks_like_clutter(&xcopy));
+    let mut robocopy = entry("robocopy", "C:\\Windows\\System32\\robocopy.exe", exe);
+    robocopy.source = "Start Menu".into();
+    assert!(looks_like_clutter(&robocopy));
+    let mut moved = entry("xcopy", "C:\\Tools\\xcopy.exe", exe);
+    moved.source = "Start Menu".into();
+    assert!(!looks_like_clutter(&moved));
     let mut wt = entry("wt", "C:\\b\\wt.exe", exe);
     wt.source = "PATH".into();
     assert!(!looks_like_clutter(&wt));

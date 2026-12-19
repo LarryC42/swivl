@@ -794,6 +794,31 @@ impl eframe::App for SwivlApp {
             }
         }
         self.icons.poll(ctx);
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        if !dropped.is_empty() {
+            let mut added = false;
+            for file in dropped {
+                if let Some(path) = file.path {
+                    if let Some(entry) =
+                        crate::indexer::entry_from_path(&path, "Custom", &self.config)
+                    {
+                        if !self.config.custom_items.contains(&path) {
+                            self.config.custom_items.push(path);
+                        }
+                        if !self.available.iter().any(|e| e.id == entry.id) {
+                            self.available.push(entry);
+                            added = true;
+                        }
+                    }
+                }
+            }
+            if added {
+                sort_available_entries(&mut self.available);
+                save_config(&self.config);
+                self.refilter();
+                self.switch_view(ActiveView::Available);
+            }
+        }
         self.handle_keys(ctx);
 
         let time = ctx.input(|i| i.time);

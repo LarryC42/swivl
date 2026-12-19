@@ -82,6 +82,15 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
         }
     }
 
+    // 7. User-dropped custom items
+    for path in &cfg.custom_items {
+        if let Some(entry) = entry_from_path(path, "Custom", cfg) {
+            if seen.insert(entry.id.clone()) {
+                entries.push(entry);
+            }
+        }
+    }
+
     // Apply persisted usage stats & sort: pinned -> frequency -> MRU -> alphabetical
     for item in &mut entries {
         if let Some(u) = cfg.usage.get(&item.id) {
@@ -92,6 +101,88 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
     sort_available_entries(&mut entries);
 
     entries
+}
+
+pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<AppEntry> {
+    if !path.is_file() {
+        return None;
+    }
+    let ext = path.extension().and_then(|e| e.to_str())?;
+    let ext_lower = ext.to_ascii_lowercase();
+    let (resolved_path, args, working_dir, kind) = if ext_lower == "lnk" {
+        if let Some(res) = crate::windows_os::lnk::read_lnk(path) {
+            let target = res.target.unwrap_or_else(|| path.to_path_buf());
+            let target_ext = target
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            let k = match target_ext.as_str() {
+                "exe" | "com" => ItemKind::Executable,
+                "cmd" => ItemKind::ScriptCmd,
+                "bat" => ItemKind::ScriptBat,
+                "ps1" => ItemKind::ScriptPs1,
+                _ => ItemKind::Shortcut,
+            };
+            (target, res.args, res.working_dir, k)
+        } else {
+            (
+                path.to_path_buf(),
+                None,
+                path.parent().map(|p| p.to_path_buf()),
+                ItemKind::Shortcut,
+            )
+        }
+    } else {
+        let k = match ext_lower.as_str() {
+            "exe" | "com" => ItemKind::Executable,
+            "cmd" => ItemKind::ScriptCmd,
+            "bat" => ItemKind::ScriptBat,
+            "ps1" => ItemKind::ScriptPs1,
+            _ => return None,
+        };
+        (
+            path.to_path_buf(),
+            None,
+            path.parent().map(|p| p.to_path_buf()),
+            k,
+        )
+    };
+
+    let norm_args = args.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    let id = format!(
+        "{}|{}",
+        resolved_path.to_string_lossy().to_lowercase(),
+        norm_args
+    );
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Unknown")
+        .to_string();
+    let is_console = match kind {
+        ItemKind::Executable => is_console_executable(&resolved_path),
+        ItemKind::ScriptCmd | ItemKind::ScriptBat | ItemKind::ScriptPs1 => true,
+        _ => false,
+    };
+    let aliases = cfg.aliases.get(&id).cloned().unwrap_or_default();
+    let pinned = cfg.pinned.contains(&id);
+
+    Some(AppEntry {
+        id,
+        name,
+        path: resolved_path,
+        args,
+        working_dir,
+        source: source.to_string(),
+        kind,
+        is_console,
+        aliases,
+        pinned,
+        description: String::new(),
+        use_count: 0,
+        last_used: 0,
+    })
 }
 
 fn scan_folder(
@@ -174,16 +265,6 @@ fn scan_folder(
             ItemKind::ScriptCmd | ItemKind::ScriptBat | ItemKind::ScriptPs1 => true,
             _ => false,
         };
-
-        if is_console
-            && (source == "PATH"
-                || resolved_path
-                    .to_string_lossy()
-                    .to_ascii_lowercase()
-                    .starts_with("c:\\windows\\"))
-        {
-            continue;
-        }
 
         let aliases = cfg.aliases.get(&id).cloned().unwrap_or_default();
         let pinned = cfg.pinned.contains(&id);
