@@ -1,16 +1,16 @@
-# Swivl 0.1.2
+# Swivl 0.2.0
 
 ## Added
 
-- **Scan & Reset dialog (`F5` in Apps, or the refresh button in the header).** Opt in or out of automatic startup scanning, choose which sources to include (Taskbar, Pinned Start Menu, Desktop, Start Menu, Win+X & Control Panel, PATH), trigger an on-demand refresh scan, or **Clear All / Reset** (`Ctrl+Shift+R`) to start fresh.
-- **Drag and drop to add apps.** Drag `.exe`, `.com`, `.lnk`, `.cmd`, `.bat`, `.ps1`, `.url`, or `.appref-ms` files onto Swivl to add them directly to your Apps list.
-- **Edit Item dialog (`Ctrl+E` or the edit button on a card).** Customize any app's **Title**, **Description**, and **Parameters (`args`)**. Opens with Title focused and text selected; `Enter` saves, `Esc` cancels, and your edited item stays focused.
-- **Delete items & close windows with `Ctrl+Delete`.** Removes an entry from Apps (or closes the selected window in Running) while leaving plain `Delete` free for editing the search filter.
-- **Running windows refresh (`F5` + live 2-second auto-refresh).** Running processes refresh automatically every 2 seconds while visible (and on demand via `F5` or the header refresh button) while keeping your selected window stable.
-- **Persistent window geometry & per-view state.** Window position and size persist across minimize/restore and restarts. Switching views with `Tab` → `Tab` restores each view's selected item, and restoring or switching views selects any existing filter text so you can type over it immediately.
+- **Nine layouts.** Show apps and open windows as a **Focus Deck** (planks on a rope swing), **Glass Drum**, **Octagons**, **Honeycomb**, **Bubbles**, **Globe**, **Film Loop**, **Dial** or **Amphitheatre**. The layout you choose applies to both Apps and Windows.
+- **Twelve colour schemes.** Ocean (the original), Lagoon, Emerald, Moss, Amber, Ember, Crimson, Rose, Orchid, Amethyst, Indigo and Graphite. **Seasonal** picks one from the time of year: Ocean in winter, Emerald in spring, Amber in summer, Ember in autumn.
+- **Backdrops.** Choose what drifts behind the stage: dust, snow, leaves, cinders, blossoms and more, or nothing at all.
+- **Settings drawer (`Ctrl` + `,` or the menu button in the header).** Layout, Backdrop, Library and General tabs in one place.
+- **Menu around a card (`F4` or right click).** The actions for the selected app or window, fanned out around it.
+- **Endless lists.** No layout has an end: the last item is followed by the first, with arrow keys and the mouse wheel alike.
+- **Click to select, click again to open.** A click selects a card; clicking the selected card opens it.
 
-## Fixed
+## Changed
 
-- **Selection & scroll stability.** Closing a running window or acting on a card (`Ctrl+Delete` or clicking card action buttons after scrolling with the mouse) now keeps the selection and scroll position steady instead of jumping back to the first item.
-- **Broken shortcuts & canonical deduplication.** Shortcuts are resolved to their canonical target path and normalized arguments; broken shortcuts pointing to uninstalled or missing targets are excluded, and stale entries are pruned from the index cache.
-- **Arrow keys in search.** `↑` and `↓` navigate the list cleanly without moving the text cursor inside the search filter.
+- **The mouse wheel moves the selection**, one item per notch, and the stage turns to follow, so the selection never rolls out of view.
+- **Smoother curved layouts.** Cards that bend round a drum, globe or film strip are reused from frame to frame while nothing changes, and animated sets rest while Swivl is not the window in use.
