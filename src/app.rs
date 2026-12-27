@@ -130,7 +130,13 @@ impl SwivlApp {
         apply_swivl_theme(&cc.egui_ctx);
 
         let config = load_config();
-        let cached_available = load_index_cache(&config);
+        let mut cached_available = load_index_cache(&config);
+        // Apps the user dropped in belong to the list whether or not a scan
+        // has run since: the saved list may be older than they are.
+        if add_custom_items(&mut cached_available, &config) {
+            sort_available_entries(&mut cached_available);
+            save_index_cache(&cached_available);
+        }
         let rx = if config.auto_scan {
             Some(start_index(&config))
         } else {
@@ -1021,6 +1027,26 @@ fn tidy_title(title: &str) -> std::borrow::Cow<'_, str> {
 
 /// The file whose artwork best represents an entry.
 /// Scan for apps on a worker thread; the list arrives on the returned channel.
+/// Add the user's dropped apps that `entries` lacks. True if any were added.
+fn add_custom_items(entries: &mut Vec<AppEntry>, config: &UserConfig) -> bool {
+    let mut added = false;
+    for path in &config.custom_items {
+        let Some(mut entry) = crate::indexer::entry_from_path(path, "Custom", config) else {
+            continue;
+        };
+        if entries.iter().any(|e| e.id == entry.id) {
+            continue;
+        }
+        if let Some(usage) = config.usage.get(&entry.id) {
+            entry.use_count = usage.count;
+            entry.last_used = usage.last_used;
+        }
+        entries.push(entry);
+        added = true;
+    }
+    added
+}
+
 fn start_index(config: &UserConfig) -> Receiver<Vec<AppEntry>> {
     let config = config.clone();
     let (tx, rx) = mpsc::channel();
@@ -1292,6 +1318,8 @@ impl eframe::App for SwivlApp {
             if added {
                 sort_available_entries(&mut self.available);
                 save_config(&self.config);
+                // Without a scan at start-up the saved list is all there is.
+                save_index_cache(&self.available);
                 self.refilter();
                 self.switch_view(ActiveView::Available);
             }
@@ -2469,4 +2497,19 @@ fn bare_program_paths_become_names() {
     );
     assert_eq!(tidy_title("notes.exe"), "notes.exe");
     assert_eq!(tidy_title("Swivl — Claude"), "Swivl — Claude");
+}
+
+#[test]
+fn dropped_apps_are_added_to_a_list_that_lacks_them() {
+    let exe = std::env::current_exe().expect("the test's own program");
+    let config = UserConfig {
+        custom_items: vec![exe],
+        ..Default::default()
+    };
+    let mut entries = Vec::new();
+    assert!(add_custom_items(&mut entries, &config));
+    assert_eq!(entries.len(), 1);
+    // Already there: nothing is added twice.
+    assert!(!add_custom_items(&mut entries, &config));
+    assert_eq!(entries.len(), 1);
 }
