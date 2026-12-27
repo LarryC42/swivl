@@ -1,6 +1,7 @@
 # Build output
 /target/
 /swivl.exe
+/build_number.txt
 *.pdb
 *.rs.bk
 
