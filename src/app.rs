@@ -704,7 +704,8 @@ impl SwivlApp {
         if consume(ctx, egui::Modifiers::CTRL, Key::Comma) {
             self.settings.toggle();
         }
-        if consume(ctx, egui::Modifiers::CTRL, Key::L) {
+        // In the About box Ctrl+L rolls the credits instead.
+        if !self.about_modal.open && consume(ctx, egui::Modifiers::CTRL, Key::L) {
             self.set_layout(self.config.look.layout.next());
         }
         if consume(ctx, egui::Modifiers::NONE, Key::F11) {

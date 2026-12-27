@@ -39,6 +39,15 @@ Twelve schemes under Settings → **Backdrop** → **Color**: Ocean, Lagoon, Eme
 | ![Amber](docs/screenshots/scheme-amber.png) **Amber** | ![Ember](docs/screenshots/scheme-ember.png) **Ember** | ![Emerald](docs/screenshots/scheme-emerald.png) **Emerald** |
 | ![Orchid](docs/screenshots/scheme-orchid.png) **Orchid** | ![Rose](docs/screenshots/scheme-rose.png) **Rose** | ![Graphite](docs/screenshots/scheme-graphite.png) **Graphite** |
 
+## Settings
+
+`Ctrl` + `,` or the menu button in the header opens the settings drawer. Its four tabs choose the layout and how strongly it curves, the colour scheme and backdrop, where Swivl looks for apps, and a few interface options. `Ctrl` + `Tab` steps through the tabs.
+
+| | |
+| :---: | :---: |
+| ![Layout settings](docs/screenshots/settings-layout.png) **Layout** | ![Colour and backdrop settings](docs/screenshots/settings-backdrop.png) **Backdrop** |
+| ![Library settings](docs/screenshots/settings-library.png) **Library** | ![General settings](docs/screenshots/settings-general.png) **General** |
+
 ## Keyboard
 
 Everything is reachable without the mouse.
