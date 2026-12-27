@@ -65,11 +65,16 @@ Everything is reachable without the mouse.
 | `Ctrl` + `Del` | Delete the selected app entry or close the selected window |
 | `F4` or right click | Open the menu around the selected card |
 | `Ctrl` + `,` | Open or close Settings |
+| `Ctrl` + `O` | Add programs from a folder |
 | `F2` | Set launch aliases or rename a window |
 | `F5` | Scan & Reset options (Apps) or refresh open windows (Running) |
 | `F12` | Power menu |
 | `F1` | About and credits |
 | `Esc` | Clear the search, go back, or hide to the tray |
+
+## Add programs from a folder
+
+Drop a folder on Swivl, press `Ctrl` + `O`, or use **Add from a folder…** under Settings → Library. Swivl lists the programs and scripts in that folder that are not in your apps yet, each marked **GUI** or **CONSOLE**, in whichever layout you use. `Enter` adds the selected one, `Ctrl` + `Enter` adds them all, and anything added drops off the list. `Esc` goes back to your apps.
 
 ## Hidden apps
 

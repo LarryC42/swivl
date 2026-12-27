@@ -10,6 +10,8 @@ pub enum ActiveView {
     Hidden,
     /// Clutter suggestions, reviewed one by one before hiding.
     Suggested,
+    /// Programs found in a folder that are not in the list yet.
+    Folder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

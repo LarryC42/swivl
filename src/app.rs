@@ -123,6 +123,20 @@ pub struct SwivlApp {
     deck_windows: FocusList,
     /// Stage lighting, eased toward the focused item's colour.
     ambient: [f32; 3],
+    /// A folder being looked through for programs to add.
+    folder: Option<FolderFinds>,
+    /// The folder chooser, while it is open on its own thread.
+    folder_pick: Option<Receiver<Option<PathBuf>>>,
+}
+
+/// Programs in a folder that Swivl does not list yet.
+struct FolderFinds {
+    path: PathBuf,
+    items: Vec<AppEntry>,
+    /// Rows showing, as indexes into `items`.
+    filtered: Vec<usize>,
+    /// The scan, which hands over each find as it turns up, until it ends.
+    rx: Option<Receiver<AppEntry>>,
 }
 
 impl SwivlApp {
@@ -186,6 +200,8 @@ impl SwivlApp {
             deck_apps: FocusList::default(),
             deck_windows: FocusList::default(),
             ambient: [80., 150., 255.],
+            folder: None,
+            folder_pick: None,
         };
         app.refilter();
         app.refresh_running();
@@ -256,6 +272,10 @@ impl SwivlApp {
     /// Open the menu around the card in `row`, drawn at `card`.
     fn open_menu(&mut self, row: usize, card: Rect, keyboard: bool) {
         self.selected_idx = row;
+        if self.view == ActiveView::Folder {
+            // Nothing to do to a program that is not in the list yet but add it.
+            return;
+        }
         let (target, icon, actions) = if self.view == ActiveView::Running {
             let Some(w) = self.filtered_running.get(row).map(|&i| &self.running[i]) else {
                 return;
@@ -320,7 +340,7 @@ impl SwivlApp {
             ActiveView::Available => &self.filtered_available,
             ActiveView::Hidden => &self.filtered_hidden,
             ActiveView::Suggested => &self.filtered_suggested,
-            ActiveView::Running => return,
+            ActiveView::Running | ActiveView::Folder => return,
         };
         let Some(row) = list.iter().position(|&i| self.available[i].id == id) else {
             return;
@@ -515,6 +535,14 @@ impl SwivlApp {
             .copied()
             .filter(|&i| self.suggested.contains(&available[i].id))
             .collect();
+        if let Some(folder) = &mut self.folder {
+            let matcher = &self.matcher;
+            folder.filtered = (0..folder.items.len())
+                .filter(|&i| {
+                    q.is_empty() || matcher.fuzzy_match(&folder.items[i].name, q).is_some()
+                })
+                .collect();
+        }
         if self.view == ActiveView::Suggested && self.suggested.is_empty() {
             // Review finished: fall back to the hidden list.
             self.view = ActiveView::Hidden;
@@ -530,16 +558,25 @@ impl SwivlApp {
             ActiveView::Hidden => self.filtered_hidden.len(),
             ActiveView::Suggested => self.filtered_suggested.len(),
             ActiveView::Running => self.filtered_running.len(),
+            ActiveView::Folder => self.folder.as_ref().map_or(0, |f| f.filtered.len()),
         }
     }
 
-    /// The selected app in the Apps or Hidden list.
+    /// The selected app in the Apps or Hidden list, or the selected find
+    /// in a folder.
     fn selected_app(&self) -> Option<&AppEntry> {
+        if self.view == ActiveView::Folder {
+            let folder = self.folder.as_ref()?;
+            return folder
+                .filtered
+                .get(self.selected_idx)
+                .map(|&i| &folder.items[i]);
+        }
         let list = match self.view {
             ActiveView::Available => &self.filtered_available,
             ActiveView::Hidden => &self.filtered_hidden,
             ActiveView::Suggested => &self.filtered_suggested,
-            ActiveView::Running => return None,
+            ActiveView::Running | ActiveView::Folder => return None,
         };
         list.get(self.selected_idx).map(|&i| &self.available[i])
     }
@@ -707,6 +744,9 @@ impl SwivlApp {
                 self.settings.toggle_tab(TAB_LIBRARY);
             }
         }
+        if consume(ctx, egui::Modifiers::CTRL, Key::O) {
+            self.pick_folder(ctx);
+        }
         if consume(ctx, egui::Modifiers::CTRL, Key::Comma) {
             self.settings.toggle();
         }
@@ -768,6 +808,8 @@ impl SwivlApp {
             if !self.query.is_empty() {
                 self.query.clear();
                 self.refilter();
+            } else if self.view == ActiveView::Folder {
+                self.close_folder();
             } else if self.view == ActiveView::Suggested {
                 self.switch_view(ActiveView::Hidden);
             } else if self.view == ActiveView::Hidden {
@@ -796,6 +838,7 @@ impl SwivlApp {
                         self.alias_editor = Some((item.id.clone(), item.aliases.join(", ")));
                     }
                 }
+                ActiveView::Folder => {}
                 ActiveView::Running => {
                     if let Some(&idx) = self.filtered_running.get(self.selected_idx) {
                         let w = &self.running[idx];
@@ -943,6 +986,10 @@ impl SwivlApp {
                 self.resolve_suggestions(true);
                 return;
             }
+            if self.view == ActiveView::Folder && consume(ctx, egui::Modifiers::CTRL, Key::Enter) {
+                self.add_from_folder(None);
+                return;
+            }
             if self.view == ActiveView::Available && consume(ctx, egui::Modifiers::CTRL, Key::E) {
                 if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
                     if let Some(item) = self.available.get(idx) {
@@ -970,6 +1017,7 @@ impl SwivlApp {
                             self.set_hidden(&id, hide);
                         }
                     }
+                    ActiveView::Folder => self.add_from_folder(Some(self.selected_idx)),
                     ActiveView::Running => {
                         if let Some(&idx) = self.filtered_running.get(self.selected_idx) {
                             if let Some(w) = self.running.get(idx) {
@@ -1297,11 +1345,67 @@ impl eframe::App for SwivlApp {
             }
         }
         self.icons.poll(ctx);
+        if let Some(choice) = self.folder_pick.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.folder_pick = None;
+            if let Some(path) = choice {
+                self.open_folder(path, ctx);
+            }
+        }
+        if let Some(folder) = &mut self.folder {
+            let mut grew = false;
+            let mut done = false;
+            if let Some(rx) = &folder.rx {
+                loop {
+                    match rx.try_recv() {
+                        Ok(entry) => {
+                            if !folder.items.iter().any(|e| e.id == entry.id) {
+                                folder.items.push(entry);
+                                grew = true;
+                            }
+                        }
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            done = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if done {
+                folder.rx = None;
+            }
+            if grew {
+                // The list fills in by name while the selection stays put.
+                let chosen = folder
+                    .filtered
+                    .get(self.selected_idx)
+                    .map(|&i| folder.items[i].id.clone());
+                folder.items.sort_by_cached_key(|e| e.name.to_lowercase());
+                let reveal = self.scroll_to_selected;
+                self.refilter();
+                if self.view == ActiveView::Folder {
+                    let row = self.folder.as_ref().and_then(|folder| {
+                        let id = chosen?;
+                        folder
+                            .filtered
+                            .iter()
+                            .position(|&i| folder.items[i].id == id)
+                    });
+                    self.selected_idx = row.unwrap_or(0);
+                    self.scroll_to_selected = reveal || row.is_some();
+                }
+            }
+        }
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         if !dropped.is_empty() {
             let mut added = false;
             for file in dropped {
                 if let Some(path) = file.path {
+                    if path.is_dir() {
+                        // A folder is looked through rather than added.
+                        self.open_folder(path, ctx);
+                        continue;
+                    }
                     if let Some(entry) =
                         crate::indexer::entry_from_path(&path, "Custom", &self.config)
                     {
@@ -1387,15 +1491,17 @@ impl eframe::App for SwivlApp {
                     }
                     ActiveView::Suggested => false,
                     ActiveView::Running => self.filtered_running.is_empty(),
+                    ActiveView::Folder => self.rows() == 0,
                 };
                 if empty {
                     self.show_empty(ui, time);
                     return;
                 }
                 focus_tint = match self.view {
-                    ActiveView::Available | ActiveView::Hidden | ActiveView::Suggested => {
-                        self.show_available(ui, time)
-                    }
+                    ActiveView::Available
+                    | ActiveView::Hidden
+                    | ActiveView::Suggested
+                    | ActiveView::Folder => self.show_available(ui, time),
                     ActiveView::Running => self.show_running(ui),
                 };
             });
@@ -1405,6 +1511,7 @@ impl eframe::App for SwivlApp {
             ActiveView::Available => accent_blue(),
             ActiveView::Hidden | ActiveView::Suggested => ACCENT_GOLD,
             ActiveView::Running => accent_violet(),
+            ActiveView::Folder => ACCENT_GREEN,
         });
         let k = 1. - (-ctx.input(|i| i.stable_dt).min(0.05) * 4.).exp();
         let mut moving = false;
@@ -1446,6 +1553,9 @@ impl eframe::App for SwivlApp {
             self.deck_apps.deal();
             self.deck_windows.deal();
             self.scroll_to_selected = true;
+        }
+        if asked.add_folder {
+            self.pick_folder(ctx);
         }
         if asked.rescan {
             self.rescan();
@@ -1503,8 +1613,23 @@ impl SwivlApp {
             );
             ui.add_space(6.);
             if matches!(self.view, ActiveView::Hidden | ActiveView::Suggested) {
-                if controls::hidden_badge(ui, self.filtered_hidden.len(), ACCENT_GOLD) {
+                if controls::hidden_badge(
+                    ui,
+                    Icon::Hidden,
+                    "Hidden apps",
+                    self.filtered_hidden.len(),
+                    ACCENT_GOLD,
+                ) {
                     self.switch_view(ActiveView::Available);
+                }
+            } else if self.view == ActiveView::Folder {
+                let name = self
+                    .folder
+                    .as_ref()
+                    .and_then(|f| f.path.file_name())
+                    .map_or("Folder".into(), |n| n.to_string_lossy().into_owned());
+                if controls::hidden_badge(ui, Icon::Scan, &name, self.rows(), ACCENT_GREEN) {
+                    self.close_folder();
                 }
             } else {
                 let active = (self.view == ActiveView::Running) as usize;
@@ -1629,6 +1754,7 @@ impl SwivlApp {
         let hint = match self.view {
             ActiveView::Available => "Search apps, tools and places",
             ActiveView::Hidden => "Search hidden apps",
+            ActiveView::Folder => "Search this folder",
             ActiveView::Suggested => "Search suggestions",
             ActiveView::Running => "Search open windows",
         };
@@ -1701,6 +1827,12 @@ impl SwivlApp {
                 (&["Enter"], "Restore"),
                 (&["Esc"], "Back to apps"),
             ],
+            ActiveView::Folder => &[
+                (&["↑", "↓"], "Navigate"),
+                (&["Enter"], "Add"),
+                (&["Ctrl", "Enter"], "Add all"),
+                (&["Esc"], "Back to apps"),
+            ],
             ActiveView::Suggested => &[
                 (&["Enter"], "Hide"),
                 (&["Ctrl", "K"], "Keep"),
@@ -1723,6 +1855,7 @@ impl SwivlApp {
             ActiveView::Hidden => (self.filtered_hidden.len(), "hidden"),
             ActiveView::Suggested => (self.filtered_suggested.len(), "suggested"),
             ActiveView::Running => (self.filtered_running.len(), "windows"),
+            ActiveView::Folder => (self.rows(), "to add"),
         };
         let place = if self.index_rx.is_some() && !self.available.is_empty() {
             "Refreshing apps…".to_string()
@@ -1761,7 +1894,15 @@ impl SwivlApp {
         let center = rect.center() - vec2(0., 40.);
         paint_radial_glow(ui.painter(), center, 120., fade(neutral_tint(), 0.12));
         paint_3d_spinner(ui.painter(), center, 30., time * 0.35);
-        let (title, hint) = if self.query.is_empty() && self.view == ActiveView::Hidden {
+        let looking = self.folder.as_ref().is_some_and(|f| f.rx.is_some());
+        let (title, hint) = if self.view == ActiveView::Folder && looking {
+            ("Looking through the folder…".to_string(), "")
+        } else if self.query.is_empty() && self.view == ActiveView::Folder {
+            (
+                "Everything here is already in Swivl".to_string(),
+                "returns to your apps",
+            )
+        } else if self.query.is_empty() && self.view == ActiveView::Hidden {
             ("Nothing is hidden".to_string(), "returns to your apps")
         } else if self.query.is_empty() {
             ("Nothing here yet".to_string(), "")
@@ -1819,6 +1960,11 @@ impl SwivlApp {
             ui.ctx().request_repaint();
             return None;
         }
+        let folder_view = self.view == ActiveView::Folder;
+        if folder_view && self.show_folder_banner(ui) {
+            ui.ctx().request_repaint();
+            return None;
+        }
         let total = self.rows();
         let selected = self.selected_idx;
         let reveal = std::mem::take(&mut self.scroll_to_selected);
@@ -1828,7 +1974,17 @@ impl SwivlApp {
         let mut launch_row: Option<usize> = None;
         let mut menu_row: Option<(usize, Rect)> = None;
         let mut focus_tint = None;
-        let enter_hint = if hidden_view {
+        // In a folder every program says which kind it is.
+        let chips_for = |item: &AppEntry| {
+            let mut chips = app_chips(item);
+            if folder_view && item.kind == ItemKind::Executable && !item.is_console {
+                chips.insert(0, Chip::new("GUI", accent_blue()));
+            }
+            chips
+        };
+        let enter_hint = if folder_view {
+            "Add"
+        } else if hidden_view {
             "Restore"
         } else if review {
             "Hide"
@@ -1836,17 +1992,20 @@ impl SwivlApp {
             "Open"
         };
 
-        let (available, filtered, icons) = (
-            &self.available,
-            if hidden_view {
-                &self.filtered_hidden
-            } else if review {
-                &self.filtered_suggested
-            } else {
-                &self.filtered_available
-            },
-            &mut self.icons,
-        );
+        let (available, filtered) = match &self.folder {
+            Some(folder) if folder_view => (&folder.items, &folder.filtered),
+            _ => (
+                &self.available,
+                if hidden_view {
+                    &self.filtered_hidden
+                } else if review {
+                    &self.filtered_suggested
+                } else {
+                    &self.filtered_available
+                },
+            ),
+        };
+        let icons = &mut self.icons;
         self.deck_apps
             .show(ui, stage, total, selected, reveal, |ui, slot| {
                 let Some(item) = filtered.get(slot.row).map(|&i| &available[i]) else {
@@ -1854,7 +2013,7 @@ impl SwivlApp {
                 };
                 let source = icon_source(item);
                 icons.request(&source, scale);
-                let chips = app_chips(item);
+                let chips = chips_for(item);
                 let detail = if slot.hero > 0.05 {
                     detail_for(item)
                 } else {
@@ -1899,7 +2058,7 @@ impl SwivlApp {
                         title: &item.name,
                         subtitle: subtitle_for(item),
                         detail: &detail_for(item),
-                        chips: &app_chips(item),
+                        chips: &chips_for(item),
                         pinned: item.pinned,
                         enter_hint,
                     },
@@ -1913,7 +2072,9 @@ impl SwivlApp {
         }
         if let Some(row) = launch_row {
             self.selected_idx = row;
-            if hidden_view || review {
+            if folder_view {
+                self.add_from_folder(Some(row));
+            } else if hidden_view || review {
                 if let Some(id) = self.selected_app().map(|a| a.id.clone()) {
                     self.set_hidden(&id, review);
                 }
@@ -1925,6 +2086,158 @@ impl SwivlApp {
             self.open_menu(row, card, false);
         }
         focus_tint
+    }
+
+    /// What the folder holds and the way to take all of it. Returns true
+    /// when the click changed the list, so this frame must not lay it out.
+    fn show_folder_banner(&mut self, ui: &mut Ui) -> bool {
+        let Some(folder) = &self.folder else {
+            return false;
+        };
+        let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.), Sense::hover());
+        let rect = outer.shrink2(vec2(12., 3.));
+        let mut slab = Slab::new(rect, 14., mix(rgb(24, 28, 40), ACCENT_GREEN, 0.1));
+        slab.wash = Some((rect.left_center(), 420., fade(ACCENT_GREEN, 0.3)));
+        slab.rim_top = mix(Color32::from_white_alpha(60), ACCENT_GREEN, 0.5);
+        slab.rim_bottom = fade(ACCENT_GREEN, 0.35);
+        slab.thickness = 3.;
+        paint_slab(ui.painter(), &slab);
+
+        let shown = folder.filtered.iter().map(|&i| &folder.items[i]);
+        let n = shown.clone().count();
+        let programs = shown.clone().filter(|e| e.kind == ItemKind::Executable);
+        let console = programs.clone().filter(|e| e.is_console).count();
+        let gui = programs.count() - console;
+        let scripts = n - gui - console;
+        let mut kinds = vec![format!("{gui} GUI"), format!("{console} console")];
+        if scripts > 0 {
+            kinds.push(format!(
+                "{scripts} script{}",
+                if scripts == 1 { "" } else { "s" }
+            ));
+        }
+        let title = format!(
+            "{n} program{} here {} not in Swivl",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "is" } else { "are" },
+        );
+        let sub = format!(
+            "{}  ·  {}{}",
+            folder.path.display(),
+            kinds.join(", "),
+            if folder.rx.is_some() {
+                "  ·  still looking…"
+            } else {
+                ""
+            },
+        );
+        let buttons = 130.;
+        let title = line(
+            ui,
+            &title,
+            font_bold(15.),
+            Color32::WHITE,
+            rect.width() - buttons - 40.,
+        );
+        let sub = line(ui, &sub, font(12.), INK_DIM, rect.width() - buttons - 40.);
+        ui.painter()
+            .galley(rect.left_top() + vec2(18., 9.), title, INK);
+        ui.painter()
+            .galley(rect.left_top() + vec2(18., 31.), sub, INK_DIM);
+
+        let area = Rect::from_min_max(
+            pos2(rect.right() - buttons, rect.top()),
+            pos2(rect.right() - 12., rect.bottom()),
+        );
+        let mut row = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(area)
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        let all = controls::glass_button(&mut row, "Add all", 104., ACCENT_GREEN);
+        tip(&all, "Add every program listed here", "Ctrl+Enter");
+        if all.clicked() {
+            self.add_from_folder(None);
+            return true;
+        }
+        false
+    }
+
+    /// Ask for a folder, on a thread of its own: the chooser blocks.
+    fn pick_folder(&mut self, ctx: &egui::Context) {
+        if self.folder_pick.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(crate::windows_os::pick::pick_folder());
+            ctx.request_repaint();
+        });
+        self.folder_pick = Some(rx);
+    }
+
+    /// Show the programs in `path` that are not in the list. The folder is
+    /// read on a worker; the view fills in when it reports.
+    fn open_folder(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let known: std::collections::HashSet<String> =
+            self.available.iter().map(|e| e.id.clone()).collect();
+        let (tx, rx) = mpsc::channel();
+        let (config, dir, ctx) = (self.config.clone(), path.clone(), ctx.clone());
+        thread::spawn(move || {
+            crate::indexer::programs_in_folder(&dir, &config, &known, |entry| {
+                let _ = tx.send(entry);
+                ctx.request_repaint();
+            });
+            // Dropping the sender tells the view the folder is done.
+            drop(tx);
+            ctx.request_repaint();
+        });
+        self.folder = Some(FolderFinds {
+            path,
+            items: Vec::new(),
+            filtered: Vec::new(),
+            rx: Some(rx),
+        });
+        self.query.clear();
+        self.settings.open = false;
+        self.switch_view(ActiveView::Folder);
+    }
+
+    fn close_folder(&mut self) {
+        self.folder = None;
+        self.switch_view(ActiveView::Available);
+    }
+
+    /// Add the find in `row` to the apps, or with `None` every find showing.
+    /// What is added leaves the folder's list.
+    fn add_from_folder(&mut self, row: Option<usize>) {
+        let Some(folder) = &mut self.folder else {
+            return;
+        };
+        let mut picked: Vec<usize> = match row {
+            Some(row) => folder.filtered.get(row).copied().into_iter().collect(),
+            None => folder.filtered.clone(),
+        };
+        if picked.is_empty() {
+            return;
+        }
+        // Highest first, so taking one out does not move the others.
+        picked.sort_unstable_by(|a, b| b.cmp(a));
+        for i in picked {
+            let entry = folder.items.remove(i);
+            if !self.config.custom_items.contains(&entry.path) {
+                self.config.custom_items.push(entry.path.clone());
+            }
+            if !self.available.iter().any(|e| e.id == entry.id) {
+                self.available.push(entry);
+            }
+        }
+        sort_available_entries(&mut self.available);
+        save_config(&self.config);
+        save_index_cache(&self.available);
+        let keep = self.selected_idx;
+        self.refilter_keep_row(keep, true);
     }
 
     /// Offer to put away Start Menu filler. Nothing is hidden until accepted.

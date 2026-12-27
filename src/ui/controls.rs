@@ -322,7 +322,9 @@ pub fn icon_button_lit(ui: &mut Ui, rect: Rect, icon: Icon, opacity: f32, lit: f
 /// slides between the two views.
 /// Replaces the Apps / Windows switch while the hidden list is showing: one
 /// amber badge that names the view and leads back to Apps when clicked.
-pub fn hidden_badge(ui: &mut Ui, count: usize, accent: Color32) -> bool {
+/// The header's badge for a side list (hidden apps, a folder's programs):
+/// what it is, how many, and the way back to Apps.
+pub fn hidden_badge(ui: &mut Ui, icon: Icon, label: &str, count: usize, accent: Color32) -> bool {
     let seg = vec2(258., 42.);
     let (track, _) = ui.allocate_exact_size(seg, Sense::hover());
     let response = ui.interact(track, ui.id().with("hidden_badge"), Sense::click());
@@ -341,13 +343,13 @@ pub fn hidden_badge(ui: &mut Ui, count: usize, accent: Color32) -> bool {
     let p = ui.painter();
     let scale = ui.ctx().pixels_per_point();
     let snap = |v: f32| (v * scale).round() / scale;
-    Icon::Hidden.draw_scaled(
+    icon.draw_scaled(
         p,
         egui::pos2(snap(track.left() + 24.), snap(track.center().y)),
         ink,
         0.85,
     );
-    let name = line(ui, "Hidden apps", font_bold(14.), Color32::WHITE, 150.);
+    let name = line(ui, label, font_bold(14.), Color32::WHITE, 112.);
     p.galley(
         egui::pos2(track.left() + 44., track.center().y - name.size().y * 0.5),
         name,

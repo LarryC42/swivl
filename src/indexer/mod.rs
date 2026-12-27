@@ -104,6 +104,46 @@ pub fn build_available_index(cfg: &UserConfig) -> Vec<AppEntry> {
     entries
 }
 
+/// Hand `found` each program and script directly inside `dir` that is not
+/// among `known`, as it turns up. Reading a program's details takes a moment
+/// each, so the folder is shared out among several threads; this returns
+/// when all are done. Never call it on the UI thread.
+pub fn programs_in_folder(
+    dir: &Path,
+    cfg: &UserConfig,
+    known: &HashSet<String>,
+    found: impl Fn(AppEntry) + Sync,
+) {
+    let Ok(read) = fs::read_dir(dir) else {
+        return;
+    };
+    let runs = |path: &PathBuf| {
+        path.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+            ["exe", "com", "cmd", "bat", "ps1"]
+                .iter()
+                .any(|kind| ext.eq_ignore_ascii_case(kind))
+        })
+    };
+    let paths: Vec<PathBuf> = read.flatten().map(|entry| entry.path()).filter(runs).collect();
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 12);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..workers.min(paths.len()) {
+            scope.spawn(|| loop {
+                let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(path) = paths.get(at) else {
+                    break;
+                };
+                if let Some(entry) = entry_from_path(path, "Custom", cfg) {
+                    if !known.contains(&entry.id) {
+                        found(entry);
+                    }
+                }
+            });
+        }
+    });
+}
+
 pub fn entry_from_path(path: &Path, source: &str, cfg: &UserConfig) -> Option<AppEntry> {
     if !path.is_file() {
         return None;
@@ -598,4 +638,26 @@ fn common_locations_are_indexed_once() {
     assert!(downloads[0].working_dir.as_ref().unwrap().is_dir());
     assert!(entries.iter().all(|e| e.kind == ItemKind::Location));
     assert!(entries.iter().any(|e| e.name == "Drive C:"));
+}
+
+#[test]
+fn a_folder_offers_only_the_programs_not_yet_known() {
+    let dir = std::env::temp_dir().join(format!("swivl-folder-test-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("sample.exe");
+    fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    fs::write(dir.join("notes.txt"), "not a program").unwrap();
+    let cfg = UserConfig::default();
+
+    let list = |known: &HashSet<String>| {
+        let found = std::sync::Mutex::new(Vec::new());
+        programs_in_folder(&dir, &cfg, known, |entry| found.lock().unwrap().push(entry));
+        found.into_inner().unwrap()
+    };
+    let found = list(&HashSet::new());
+    assert_eq!(found.len(), 1, "the program, not the text file");
+
+    let known = HashSet::from([found[0].id.clone()]);
+    assert!(list(&known).is_empty());
+    let _ = fs::remove_dir_all(&dir);
 }

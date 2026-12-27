@@ -26,6 +26,8 @@ pub struct SettingsOut {
     /// The layout changed; deal the cards afresh.
     pub deal: bool,
     pub rescan: bool,
+    /// Choose a folder and list its programs that are not in Swivl.
+    pub add_folder: bool,
     pub reset: bool,
     pub hidden: bool,
     pub power: bool,
@@ -295,11 +297,26 @@ impl Settings {
                 }
             }
         });
+        ui.add_space(8.);
+        let folder = glass_icon_button(
+            ui,
+            Some(Icon::Scan),
+            "Add from a folder…",
+            ui.available_width(),
+            ACCENT_GREEN,
+        );
+        tip(
+            &folder,
+            "List a folder's programs that are not in Swivl yet",
+            "Ctrl+O",
+        );
+        out.add_folder = folder.clicked();
         ui.add_space(10.);
         note(
             ui,
             &format!("{} apps, tools and places in the list", info.apps),
         );
+        note(ui, "Drop a folder on Swivl to do the same.");
     }
 }
 

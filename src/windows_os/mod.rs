@@ -1,6 +1,7 @@
 pub mod appalias;
 pub mod lnk;
 pub mod pe_inspect;
+pub mod pick;
 pub mod power;
 pub mod tasks;
 pub mod virtual_desktop;
