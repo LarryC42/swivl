@@ -62,8 +62,11 @@ impl AboutModalState {
                 let rgba = img.into_rgba8();
                 let size = [rgba.width() as usize, rgba.height() as usize];
                 let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                self.icon_tex =
-                    Some(ctx.load_texture("about_sivel_icon_hd", color_img, TextureOptions::LINEAR));
+                self.icon_tex = Some(ctx.load_texture(
+                    "about_sivel_icon_hd",
+                    color_img,
+                    TextureOptions::LINEAR,
+                ));
             }
         }
 
@@ -89,7 +92,7 @@ impl AboutModalState {
             .order(Order::Foreground)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                panel_frame(ACCENT_CYAN).show(ui, |ui| {
+                panel_frame(accent_cyan()).show(ui, |ui| {
                     ui.set_width(modal_w);
                     ui.spacing_mut().item_spacing = vec2(8., 0.);
 
@@ -119,7 +122,7 @@ impl AboutModalState {
                             hero_rect.max,
                         ),
                         Color32::TRANSPARENT,
-                        Color32::from_rgb(13, 17, 28),
+                        rgb(13, 17, 28),
                     );
 
                     egui::Frame::new()
@@ -144,9 +147,9 @@ impl AboutModalState {
                             );
                             let mut x = row.left() + name_w + 14.;
                             let cy = row.center().y + 4.;
-                            x += paint_chip(ui, pos2(x, cy), &format!("v{VERSION}"), ACCENT_CYAN, 1.)
+                            x += paint_chip(ui, pos2(x, cy), &format!("v{VERSION}"), accent_cyan(), 1.)
                                 + 6.;
-                            paint_chip(ui, pos2(x, cy), "RUST  ·  EGUI", ACCENT_VIOLET, 1.);
+                            paint_chip(ui, pos2(x, cy), "RUST  ·  EGUI", accent_violet(), 1.);
 
                             ui.add_space(2.);
                             ui.label(
@@ -181,8 +184,8 @@ impl AboutModalState {
                                 Sense::hover(),
                             );
                             let stats = [
-                                (available_count, "apps, tools and places", ACCENT_CYAN),
-                                (running_count, "open windows", ACCENT_VIOLET),
+                                (available_count, "apps, tools and places", accent_cyan()),
+                                (running_count, "open windows", accent_violet()),
                                 (desktop_count, "virtual desktops", ACCENT_GOLD),
                             ];
                             let w = (row.width() - 20.) / 3.;
@@ -214,7 +217,7 @@ impl AboutModalState {
 
                             ui.add_space(18.);
                             ui.horizontal(|ui| {
-                                let credits = glass_button(ui, "Credits & licenses", 158., ACCENT_CYAN);
+                                let credits = glass_button(ui, "Credits & licenses", 158., accent_cyan());
                                 tip(&credits, "Roll the credits", "Ctrl+L");
                                 if credits.clicked()
                                     || ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::L))
@@ -240,7 +243,7 @@ impl AboutModalState {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let close = glass_button(ui, "Close", 92., ACCENT_BLUE);
+                                        let close = glass_button(ui, "Close", 92., accent_blue());
                                         tip(&close, "Close About", "Esc");
                                         close_clicked = close.clicked();
                                     },
@@ -258,11 +261,11 @@ impl AboutModalState {
 
 /// One live number on its own tinted slab.
 fn stat_slab(ui: &Ui, rect: Rect, value: usize, label: &str, accent: Color32) {
-    let mut slab = Slab::new(rect, 13., mix(Color32::from_rgb(22, 28, 44), accent, 0.08));
+    let mut slab = Slab::new(rect, 13., mix(rgb(22, 28, 44), accent, 0.08));
     slab.wash = Some((rect.left_bottom(), rect.width() * 0.9, fade(accent, 0.42)));
     slab.rim_top = mix(Color32::from_white_alpha(56), accent, 0.5);
     slab.rim_bottom = fade(accent, 0.35);
-    slab.edge = mix(Color32::from_rgb(5, 7, 13), accent, 0.2);
+    slab.edge = mix(rgb(5, 7, 13), accent, 0.2);
     slab.thickness = 3.;
     paint_slab(ui.painter(), &slab);
     ui.painter().text(
@@ -313,8 +316,11 @@ fn key_legend(ui: &mut Ui, items: &[(&[&str], &str)]) {
         }
         let label = line(ui, label, font(12.), INK_DIM, 160.);
         let w = label.size().x;
-        ui.painter()
-            .galley(pos2(x + 4., cy - label.size().y * 0.5 - 0.5), label, INK_DIM);
+        ui.painter().galley(
+            pos2(x + 4., cy - label.size().y * 0.5 - 0.5),
+            label,
+            INK_DIM,
+        );
         x += 4. + w + 18.;
     }
 }
@@ -331,12 +337,7 @@ fn paint_3d_hero_stage(
     let clip = painter.with_clip_rect(rect);
 
     // Rich cosmic stage gradient
-    paint_vertical_gradient(
-        &clip,
-        rect,
-        Color32::from_rgb(13, 21, 44),
-        Color32::from_rgb(14, 18, 30),
-    );
+    paint_vertical_gradient(&clip, rect, rgb(13, 21, 44), rgb(14, 18, 30));
 
     let center = rect.center();
     let t = time as f32;
@@ -416,7 +417,7 @@ fn paint_3d_hero_stage(
         scale * 2.05,
         t * 0.8 + tilt_x,
         t * 0.5 + tilt_y,
-        ACCENT_CYAN,
+        accent_cyan(),
         false,
     );
     draw_gyro_ring(
@@ -425,7 +426,7 @@ fn paint_3d_hero_stage(
         scale * 2.35,
         -t * 0.55 + tilt_y,
         t * 0.72 + tilt_x,
-        ACCENT_VIOLET,
+        accent_violet(),
         false,
     );
 
@@ -454,8 +455,8 @@ fn paint_3d_hero_stage(
         Color32::from_rgba_unmultiplied(0, 0, 0, 150),
     );
     // Metallic rim
-    clip.circle_filled(med_center, med_r, Color32::from_rgb(18, 26, 46));
-    clip.circle_stroke(med_center, med_r, Stroke::new(2.0_f32, ACCENT_CYAN));
+    clip.circle_filled(med_center, med_r, rgb(18, 26, 46));
+    clip.circle_stroke(med_center, med_r, Stroke::new(2.0_f32, accent_cyan()));
     clip.circle_stroke(
         med_center,
         med_r + 4.0,
@@ -500,7 +501,7 @@ fn paint_3d_hero_stage(
         scale * 2.05,
         t * 0.8 + tilt_x,
         t * 0.5 + tilt_y,
-        ACCENT_CYAN,
+        accent_cyan(),
         true,
     );
     draw_gyro_ring(
@@ -509,7 +510,7 @@ fn paint_3d_hero_stage(
         scale * 2.35,
         -t * 0.55 + tilt_y,
         t * 0.72 + tilt_x,
-        ACCENT_VIOLET,
+        accent_violet(),
         true,
     );
 
@@ -521,7 +522,12 @@ fn paint_3d_hero_stage(
         ],
         Stroke::new(
             1.0_f32,
-            Color32::from_rgba_unmultiplied(ACCENT_BLUE.r(), ACCENT_BLUE.g(), ACCENT_BLUE.b(), 80),
+            Color32::from_rgba_unmultiplied(
+                accent_blue().r(),
+                accent_blue().g(),
+                accent_blue().b(),
+                80,
+            ),
         ),
     );
 }
@@ -754,7 +760,7 @@ impl Credits {
             &p,
             view.center(),
             vec2(view.width() * 0.6, view.height() * 0.55),
-            fade(ACCENT_BLUE, 0.1),
+            fade(accent_blue(), 0.1),
         );
 
         let lines = credit_lines();
@@ -768,9 +774,8 @@ impl Credits {
         } else {
             0.
         };
-        let step = ui.input(|i| {
-            i.key_down(Key::ArrowDown) as i32 - i.key_down(Key::ArrowUp) as i32
-        }) as f32;
+        let step = ui.input(|i| i.key_down(Key::ArrowDown) as i32 - i.key_down(Key::ArrowUp) as i32)
+            as f32;
         let dt = ui.input(|i| i.stable_dt).min(0.05);
         *offset -= wheel + drag.drag_delta().y - step * dt * 420.;
 
@@ -797,10 +802,15 @@ impl Credits {
                 CreditLine::Role(s) => {
                     // Letter-spaced capitals, set by hand.
                     let spaced: String = s.chars().flat_map(|c| [c, '\u{2009}']).collect();
-                    text(&spaced, font_bold(10.5), ACCENT_CYAN);
+                    text(&spaced, font_bold(10.5), accent_cyan());
                 }
                 CreditLine::Title(s) => {
-                    paint_ellipse_glow(&p, center, vec2(150., 44.), fade(ACCENT_CYAN, 0.2 * alpha));
+                    paint_ellipse_glow(
+                        &p,
+                        center,
+                        vec2(150., 44.),
+                        fade(accent_cyan(), 0.2 * alpha),
+                    );
                     text(s, font_bold(40.), Color32::WHITE);
                 }
                 CreditLine::Name(s) => text(s, font_bold(21.), INK),
@@ -821,7 +831,11 @@ impl Credits {
                         hovering |= hot;
                         let (name, _, license, _) = &packages[index];
                         if hot {
-                            p.rect_filled(cell.shrink2(vec2(4., 2.)), 8., fade(ACCENT_CYAN, 0.14));
+                            p.rect_filled(
+                                cell.shrink2(vec2(4., 2.)),
+                                8.,
+                                fade(accent_cyan(), 0.14),
+                            );
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         let mut job = egui::text::LayoutJob::default();
@@ -888,13 +902,13 @@ impl Credits {
             ui,
             pos2(x + title_w + ver_w + 20., bar.center().y + 1.),
             license,
-            ACCENT_CYAN,
+            accent_cyan(),
             1.,
         );
 
         ui.add_space(12.);
         egui::Frame::new()
-            .fill(Color32::from_rgb(6, 8, 15))
+            .fill(rgb(6, 8, 15))
             .stroke(Stroke::new(1.0_f32, Color32::from_white_alpha(20)))
             .corner_radius(12)
             .inner_margin(egui::Margin::symmetric(16, 12))

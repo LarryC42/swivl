@@ -4,10 +4,20 @@ use egui::{
     vec2, Color32, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, ViewportCommand,
 };
 
+static TIPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Turn the hover tooltips on or off everywhere.
+pub fn set_tips(on: bool) {
+    TIPS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn tip(response: &Response, description: &str, shortcut: &str) {
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), description)
     });
+    if !TIPS.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     response.clone().on_hover_ui_at_pointer(|ui| {
         ui.horizontal(|ui| {
             ui.add_space(2.);
@@ -20,8 +30,16 @@ pub fn tip(response: &Response, description: &str, shortcut: &str) {
     });
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
+    /// The settings panel.
+    Menu,
+    /// Close a panel.
+    Shut,
+    /// Launch an app.
+    Open,
+    /// Bring a window to the front.
+    Switch,
     Apps,
     Windows,
     Info,
@@ -50,12 +68,17 @@ pub enum Icon {
 }
 
 impl Icon {
-    fn details(self) -> (&'static str, &'static str, Color32) {
+    /// Label, shortcut and accent colour.
+    pub fn details(self) -> (&'static str, &'static str, Color32) {
         match self {
-            Self::Apps => ("Available apps", "Ctrl+1", ACCENT_CYAN),
-            Self::Windows => ("Running windows", "Ctrl+2", ACCENT_VIOLET),
-            Self::Info => ("About Swivl and licenses", "F1", ACCENT_CYAN),
-            Self::Scan => ("Scan & Reset", "F5", ACCENT_CYAN),
+            Self::Menu => ("Settings", "Ctrl+,", accent_cyan()),
+            Self::Shut => ("Close", "Esc", INK_DIM),
+            Self::Open => ("Open", "Enter", accent_cyan()),
+            Self::Switch => ("Switch", "Enter", accent_cyan()),
+            Self::Apps => ("Available apps", "Ctrl+1", accent_cyan()),
+            Self::Windows => ("Running windows", "Ctrl+2", accent_violet()),
+            Self::Info => ("About Swivl and licenses", "F1", accent_cyan()),
+            Self::Scan => ("Scan for apps", "Ctrl+R", accent_cyan()),
             Self::Reset => ("Clear All / Reset", "Ctrl+Shift+R", ACCENT_RED),
             Self::Power => ("Power and session", "F12", ACCENT_RED),
             Self::Min => ("Minimize Swivl", "Ctrl+M", INK_DIM),
@@ -66,13 +89,31 @@ impl Icon {
             Self::Remove => ("Delete item", "Ctrl+Del", ACCENT_RED),
             Self::Pin => ("Pin app", "Ctrl+P", ACCENT_GOLD),
             Self::Unpin => ("Unpin app", "Ctrl+P", ACCENT_GOLD),
-            Self::Edit => ("Rename window", "F2", ACCENT_VIOLET),
-            Self::EditItem => ("Edit item", "Ctrl+E", ACCENT_VIOLET),
-            Self::Alias => ("Edit launch aliases", "F2", ACCENT_CYAN),
+            Self::Edit => ("Rename window", "F2", accent_violet()),
+            Self::EditItem => ("Edit item", "Ctrl+E", accent_violet()),
+            Self::Alias => ("Edit launch aliases", "F2", accent_cyan()),
             Self::Hide => ("Hide this app", "Ctrl+H", INK_DIM),
             Self::Unhide => ("Restore to Apps", "Enter", ACCENT_GREEN),
             Self::Hidden => ("Hidden apps", "Ctrl+Shift+H", INK_DIM),
             Self::Keep => ("Keep this app visible", "Ctrl+K", ACCENT_GREEN),
+        }
+    }
+    /// One line on what the action does, for the menu around a card.
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Self::Open => "Launch it and step aside",
+            Self::Switch => "Bring this window to the front",
+            Self::Pin => "Keep it at the top of the list",
+            Self::Unpin => "Let it fall back into the list",
+            Self::EditItem => "Change its name, note or arguments",
+            Self::Alias => "Add extra names to find it by",
+            Self::Hide => "Tuck it away; restore it any time",
+            Self::Unhide => "Put it back in the Apps list",
+            Self::Keep => "Leave it and stop suggesting it",
+            Self::Remove => "Take it off Swivl's list",
+            Self::Edit => "Give this window your own label",
+            Self::Dismiss => "Ask this window to close",
+            _ => "",
         }
     }
     fn draw(self, p: &egui::Painter, c: egui::Pos2, color: Color32) {
@@ -93,6 +134,16 @@ impl Icon {
             );
         };
         match self {
+            Self::Menu => {
+                for y in [-5.5, 0., 5.5] {
+                    line(vec2(-8., y), vec2(8., y));
+                }
+            }
+            Self::Open | Self::Switch => {
+                line(vec2(-8., 0.), vec2(8., 0.));
+                line(vec2(2., -6.), vec2(8., 0.));
+                line(vec2(2., 6.), vec2(8., 0.));
+            }
             Self::Apps => {
                 for x in [-5., 5.] {
                     for y in [-5., 5.] {
@@ -112,7 +163,7 @@ impl Icon {
             Self::Scan => {
                 crate::ui::symbols::paint_restart_icon(p, c, 22. * k, color);
             }
-            Self::Reset => {
+            Self::Reset | Self::Remove => {
                 // Hand-drawn trash/clear symbol
                 line(vec2(-7., -5.), vec2(7., -5.));
                 line(vec2(-3., -8.), vec2(3., -8.));
@@ -133,7 +184,7 @@ impl Icon {
                 line(vec2(-4., -7.), vec2(7., -7.));
                 line(vec2(7., -7.), vec2(7., 4.));
             }
-            Self::Close | Self::Dismiss | Self::Remove => paint_close_icon(p, c, 17. * k, color),
+            Self::Close | Self::Dismiss | Self::Shut => paint_close_icon(p, c, 17. * k, color),
             Self::Pin | Self::Unpin => {
                 let pts = [
                     (-4., -9.),
@@ -207,12 +258,19 @@ pub fn button(ui: &mut Ui, icon: Icon) -> bool {
 /// A glass key with an engraved glyph. `opacity` lets cards fade their
 /// actions in; a faded button cannot be pressed.
 pub fn icon_button_at(ui: &mut Ui, rect: Rect, icon: Icon, opacity: f32) -> bool {
+    icon_button_lit(ui, rect, icon, opacity, 0.)
+}
+
+/// As [`icon_button_at`]; `lit` from 0 to 1 lights the key in its accent,
+/// for a key that stands for something currently open.
+pub fn icon_button_lit(ui: &mut Ui, rect: Rect, icon: Icon, opacity: f32, lit: f32) -> bool {
     let (label, key, accent) = icon.details();
     let caption = matches!(icon, Icon::Min | Icon::Max | Icon::Restore | Icon::Close);
     let live = opacity > 0.5;
     let response = ui.interact(
         rect,
-        ui.id().with(("icon_button", rect.min.x as i32, rect.min.y as i32)),
+        ui.id()
+            .with(("icon_button", rect.min.x as i32, rect.min.y as i32)),
         if live { Sense::click() } else { Sense::hover() },
     );
     let hover = response.hovered() && live;
@@ -220,6 +278,7 @@ pub fn icon_button_at(ui: &mut Ui, rect: Rect, icon: Icon, opacity: f32) -> bool
     let lift = ui
         .ctx()
         .animate_bool_with_time(response.id.with("rise"), hover, 0.1);
+    let glow = lift.max(lit);
     let p = ui.painter();
     if caption {
         // Window controls stay flat until touched.
@@ -232,19 +291,25 @@ pub fn icon_button_at(ui: &mut Ui, rect: Rect, icon: Icon, opacity: f32) -> bool
         let mut slab = Slab::new(
             face,
             11.,
-            fade(mix(Color32::from_rgb(30, 38, 58), accent, 0.1 + 0.22 * lift), opacity),
+            fade(
+                mix(rgb(30, 38, 58), accent, 0.1 + 0.22 * lift + 0.3 * lit),
+                opacity,
+            ),
         );
-        slab.rim_top = fade(mix(Color32::from_white_alpha(60), accent, 0.5 * lift), opacity);
-        slab.rim_bottom = fade(accent, (0.1 + 0.3 * lift) * opacity);
-        slab.edge = fade(Color32::from_rgb(6, 9, 17), opacity);
+        slab.rim_top = fade(
+            mix(Color32::from_white_alpha(60), accent, 0.5 * glow),
+            opacity,
+        );
+        slab.rim_bottom = fade(accent, (0.1 + 0.3 * glow) * opacity);
+        slab.edge = fade(rgb(6, 9, 17), opacity);
         slab.thickness = if down { 1. } else { 3. + lift };
         slab.shadow = (8. + 6. * lift, 3. + 2. * lift, 0.35 * opacity);
-        slab.glow = (lift > 0.01).then(|| fade(accent, 0.28 * lift * opacity));
+        slab.glow = (glow > 0.01).then(|| fade(accent, (0.28 * lift + 0.4 * lit) * opacity));
         paint_slab(p, &slab);
         icon.draw(
             p,
             face.center(),
-            fade(mix(mix(accent, INK, 0.45), Color32::WHITE, lift), opacity),
+            fade(mix(mix(accent, INK, 0.45), Color32::WHITE, glow), opacity),
         );
     }
     if live {
@@ -262,9 +327,9 @@ pub fn hidden_badge(ui: &mut Ui, count: usize, accent: Color32) -> bool {
     let (track, _) = ui.allocate_exact_size(seg, Sense::hover());
     let response = ui.interact(track, ui.id().with("hidden_badge"), Sense::click());
     let hot = response.hovered();
-    let mut slab = Slab::new(track.shrink(2.), 14., mix(Color32::from_rgb(40, 32, 18), accent, 0.22));
-    slab.top = mix(Color32::from_rgb(46, 36, 20), accent, if hot { 0.34 } else { 0.24 });
-    slab.bottom = mix(Color32::from_rgb(22, 18, 12), accent, 0.1);
+    let mut slab = Slab::new(track.shrink(2.), 14., mix(rgb(40, 32, 18), accent, 0.22));
+    slab.top = mix(rgb(46, 36, 20), accent, if hot { 0.34 } else { 0.24 });
+    slab.bottom = mix(rgb(22, 18, 12), accent, 0.1);
     slab.rim_top = mix(Color32::from_white_alpha(110), accent, 0.5);
     slab.rim_bottom = fade(accent, 0.6);
     slab.thickness = 3.;
@@ -276,13 +341,32 @@ pub fn hidden_badge(ui: &mut Ui, count: usize, accent: Color32) -> bool {
     let p = ui.painter();
     let scale = ui.ctx().pixels_per_point();
     let snap = |v: f32| (v * scale).round() / scale;
-    Icon::Hidden.draw_scaled(p, egui::pos2(snap(track.left() + 24.), snap(track.center().y)), ink, 0.85);
+    Icon::Hidden.draw_scaled(
+        p,
+        egui::pos2(snap(track.left() + 24.), snap(track.center().y)),
+        ink,
+        0.85,
+    );
     let name = line(ui, "Hidden apps", font_bold(14.), Color32::WHITE, 150.);
-    p.galley(egui::pos2(track.left() + 44., track.center().y - name.size().y * 0.5), name, Color32::WHITE);
+    p.galley(
+        egui::pos2(track.left() + 44., track.center().y - name.size().y * 0.5),
+        name,
+        Color32::WHITE,
+    );
     let n = line(ui, &count.to_string(), font_bold(12.), ink, 60.);
     let back = line(ui, "‹ Apps", font(12.), fade(ink, 0.9), 80.);
-    p.galley(egui::pos2(track.right() - 18. - back.size().x, track.center().y - back.size().y * 0.5), back, ink);
-    let chip = Rect::from_center_size(egui::pos2(track.right() - 30. - 80., track.center().y), vec2(n.size().x + 14., 20.));
+    p.galley(
+        egui::pos2(
+            track.right() - 18. - back.size().x,
+            track.center().y - back.size().y * 0.5,
+        ),
+        back,
+        ink,
+    );
+    let chip = Rect::from_center_size(
+        egui::pos2(track.right() - 30. - 80., track.center().y),
+        vec2(n.size().x + 14., 20.),
+    );
     p.rect_filled(chip, 10., fade(accent, 0.3));
     p.galley(chip.center() - n.size() * 0.5, n, ink);
     tip(&response, "Back to Apps", "Esc");
@@ -292,9 +376,9 @@ pub fn hidden_badge(ui: &mut Ui, count: usize, accent: Color32) -> bool {
 pub fn view_switch(ui: &mut Ui, active: usize, counts: [usize; 2]) -> Option<usize> {
     let seg = vec2(126., 36.);
     let (track, _) = ui.allocate_exact_size(vec2(seg.x * 2. + 6., seg.y + 6.), Sense::hover());
-    let mut well = Slab::new(track, 14., Color32::from_rgb(7, 10, 18));
-    well.top = Color32::from_rgb(4, 6, 12);
-    well.bottom = Color32::from_rgb(13, 17, 29);
+    let mut well = Slab::new(track, 14., rgb(7, 10, 18));
+    well.top = rgb(4, 6, 12);
+    well.bottom = rgb(13, 17, 29);
     well.rim_top = Color32::from_black_alpha(160);
     well.rim_bottom = Color32::from_white_alpha(34);
     well.thickness = 0.;
@@ -304,9 +388,9 @@ pub fn view_switch(ui: &mut Ui, active: usize, counts: [usize; 2]) -> Option<usi
     let slide = ui
         .ctx()
         .animate_value_with_time(ui.id().with("view_thumb"), active as f32, 0.16);
-    let accent = mix(ACCENT_CYAN, ACCENT_VIOLET, slide);
+    let accent = mix(accent_cyan(), accent_violet(), slide);
     let thumb = Rect::from_min_size(track.min + vec2(3. + seg.x * slide, 2.), seg);
-    let mut slab = Slab::new(thumb, 12., mix(Color32::from_rgb(30, 40, 64), accent, 0.3));
+    let mut slab = Slab::new(thumb, 12., mix(rgb(30, 40, 64), accent, 0.3));
     slab.rim_top = mix(Color32::from_white_alpha(120), accent, 0.5);
     slab.rim_bottom = fade(accent, 0.5);
     slab.thickness = 3.;
@@ -322,18 +406,34 @@ pub fn view_switch(ui: &mut Ui, active: usize, counts: [usize; 2]) -> Option<usi
         let rect = Rect::from_min_size(track.min + vec2(3. + seg.x * i as f32, 3.), seg);
         let response = ui.interact(rect, ui.id().with(("view", i)), Sense::click());
         let on = 1. - (slide - i as f32).abs().min(1.);
-        let ink = mix(INK_DIM, Color32::WHITE, on.max(if response.hovered() { 0.6 } else { 0. }));
+        let ink = mix(
+            INK_DIM,
+            Color32::WHITE,
+            on.max(if response.hovered() { 0.6 } else { 0. }),
+        );
         let p = ui.painter();
         let scale = ui.ctx().pixels_per_point();
         let snap = |v: f32| (v * scale).round() / scale;
-        icon.draw_scaled(p, egui::pos2(snap(rect.left() + 22.), snap(rect.center().y - 1.)), ink, 0.78);
+        icon.draw_scaled(
+            p,
+            egui::pos2(snap(rect.left() + 22.), snap(rect.center().y - 1.)),
+            ink,
+            0.78,
+        );
         let name = line(ui, label, font_bold(13.5), ink, 80.);
         let count = line(ui, &counts[i].to_string(), font(12.), fade(ink, 0.62), 60.);
         let x = rect.left() + 38.;
         let name_w = name.size().x;
-        p.galley(egui::pos2(x, rect.center().y - name.size().y * 0.5 - 1.), name, ink);
         p.galley(
-            egui::pos2(x + name_w + 7., rect.center().y - count.size().y * 0.5 - 0.5),
+            egui::pos2(x, rect.center().y - name.size().y * 0.5 - 1.),
+            name,
+            ink,
+        );
+        p.galley(
+            egui::pos2(
+                x + name_w + 7.,
+                rect.center().y - count.size().y * 0.5 - 0.5,
+            ),
             count,
             ink,
         );
@@ -348,31 +448,157 @@ pub fn view_switch(ui: &mut Ui, active: usize, counts: [usize; 2]) -> Option<usi
 
 /// A raised glass button with a text label.
 pub fn glass_button(ui: &mut Ui, label: &str, width: f32, accent: Color32) -> Response {
+    glass_icon_button(ui, None, label, width, accent)
+}
+
+/// A raised glass button with a glyph before its label.
+pub fn glass_icon_button(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    label: &str,
+    width: f32,
+    accent: Color32,
+) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 36.), Sense::click());
     let lift = ui
         .ctx()
         .animate_bool_with_time(resp.id.with("lift"), resp.hovered(), 0.1);
     let down = resp.is_pointer_button_down_on();
     let face = rect.translate(vec2(0., if down { 1.5 } else { -1.5 * lift }));
-    let mut slab = Slab::new(
-        face,
-        11.,
-        mix(Color32::from_rgb(28, 35, 54), accent, 0.2 + 0.2 * lift),
-    );
+    let mut slab = Slab::new(face, 11., mix(rgb(28, 35, 54), accent, 0.2 + 0.2 * lift));
     slab.rim_top = mix(Color32::from_white_alpha(70), accent, 0.45 + 0.4 * lift);
     slab.rim_bottom = fade(accent, 0.3 + 0.3 * lift);
     slab.thickness = if down { 1. } else { 3. + lift };
     slab.shadow = (9. + 6. * lift, 3. + 2. * lift, 0.4);
     slab.glow = (lift > 0.01).then(|| fade(accent, 0.3 * lift));
     paint_slab(ui.painter(), &slab);
-    ui.painter().text(
-        face.center() - vec2(0., 0.5),
-        egui::Align2::CENTER_CENTER,
-        label,
-        font_bold(13.),
-        mix(INK, Color32::WHITE, lift),
+    let ink = mix(INK, Color32::WHITE, lift);
+    let text = line(ui, label, font_bold(13.), ink, width - 16.);
+    let glyph = if icon.is_some() { 24. } else { 0. };
+    let x = face.center().x - (text.size().x + glyph) * 0.5;
+    if let Some(icon) = icon {
+        let tint = mix(mix(accent, INK, 0.3), Color32::WHITE, lift);
+        icon.draw_scaled(
+            ui.painter(),
+            egui::pos2(x + 8., face.center().y - 0.5),
+            tint,
+            0.7,
+        );
+    }
+    ui.painter().galley(
+        egui::pos2(x + glyph, face.center().y - text.size().y * 0.5 - 0.5),
+        text,
+        ink,
     );
     resp
+}
+
+/// A pill switch with a knob that slides. Returns true when flipped.
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> bool {
+    let (row, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+    }
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("on"), *on, 0.14);
+    let hot = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hot"), response.hovered(), 0.1);
+    let p = ui.painter();
+    p.text(
+        row.left_center() - vec2(0., 0.5),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font(13.5),
+        mix(INK_DIM, INK, 0.5 + 0.5 * hot.max(t)),
+    );
+    let track = Rect::from_center_size(row.right_center() - vec2(21., 0.), vec2(42., 22.));
+    if t > 0. {
+        paint_radial_glow(p, track.center(), 30., fade(accent_cyan(), 0.16 * t));
+    }
+    p.rect_filled(track, 11., mix(rgb(8, 11, 20), accent_cyan(), 0.75 * t));
+    p.rect_stroke(
+        track,
+        11.,
+        Stroke::new(
+            1.0_f32,
+            mix(
+                Color32::from_white_alpha(40),
+                Color32::WHITE,
+                0.25 * t + 0.2 * hot,
+            ),
+        ),
+        StrokeKind::Inside,
+    );
+    let knob = egui::pos2(
+        lerp(track.left() + 11., track.right() - 11., t),
+        track.center().y,
+    );
+    p.circle_filled(knob + vec2(0., 1.), 8.5, Color32::from_black_alpha(90));
+    p.circle_filled(knob, 8., mix(INK_DIM, Color32::WHITE, 0.4 + 0.6 * t));
+    response.clicked()
+}
+
+/// A glass slider from 0 to 1 with its value read out as a percentage.
+/// Returns true while the value is changing.
+pub fn slider(ui: &mut Ui, value: &mut f32, label: &str) -> bool {
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
+    let track = Rect::from_min_max(
+        egui::pos2(row.left() + 130., row.center().y - 3.),
+        egui::pos2(row.right() - 46., row.center().y + 3.),
+    );
+    let response = ui.interact(
+        track.expand2(vec2(10., 12.)),
+        ui.id().with(("slider", label)),
+        Sense::click_and_drag(),
+    );
+    let before = *value;
+    if let Some(pos) = response.interact_pointer_pos() {
+        *value = ((pos.x - track.left()) / track.width().max(1.)).clamp(0., 1.);
+    }
+    let hot = ui.ctx().animate_bool_with_time(
+        response.id.with("hot"),
+        response.hovered() || response.dragged(),
+        0.1,
+    );
+    let p = ui.painter();
+    p.text(
+        row.left_center(),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font(13.5),
+        INK,
+    );
+    p.rect_filled(track, 3., rgb(8, 11, 20));
+    let knob = egui::pos2(lerp(track.left(), track.right(), *value), track.center().y);
+    let fill = Rect::from_min_max(track.min, egui::pos2(knob.x, track.bottom()));
+    paint_vertical_gradient(
+        p,
+        fill,
+        mix(accent_cyan(), Color32::WHITE, 0.2),
+        accent_blue(),
+    );
+    paint_radial_glow(p, knob, 20., fade(accent_cyan(), 0.2 + 0.25 * hot));
+    p.circle_filled(
+        knob + vec2(0., 1.5),
+        8.5 + hot,
+        Color32::from_black_alpha(110),
+    );
+    p.circle_filled(knob, 8. + hot, mix(INK, Color32::WHITE, hot));
+    p.circle_stroke(
+        knob,
+        8. + hot,
+        Stroke::new(1.0_f32, fade(accent_cyan(), 0.8)),
+    );
+    p.text(
+        row.right_center(),
+        egui::Align2::RIGHT_CENTER,
+        format!("{:.0}%", *value * 100.),
+        font_bold(13.),
+        INK,
+    );
+    *value != before
 }
 
 pub fn maximize(ctx: &egui::Context) {

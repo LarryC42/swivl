@@ -4,7 +4,7 @@
 
 Built in Rust with [egui](https://github.com/emilk/egui), it runs on Windows 10 and 11.
 
-![Apps view with a review of suggested clutter](docs/screenshots/apps-review.png)
+![Swivl with the Globe layout](docs/screenshots/layout-globe.png)
 
 ## Features
 
@@ -13,11 +13,31 @@ Built in Rust with [egui](https://github.com/emilk/egui), it runs on Windows 10 
 - **Windows at a glance.** Switch between open windows, rename them, or close them without touching the mouse.
 - **Clean up the clutter.** Hide apps you never launch. Swivl suggests the usual filler (uninstallers, readmes, licenses, help links) and waits for you to review it.
 - **Power menu.** Shut down, restart, sign out, or install updates first — one keypress away.
+- **Nine layouts, twelve colour schemes.** Show your apps and windows as a swinging deck, a glass drum, a globe, a film loop or a stadium, in the colours you like.
 - **Real icons and real descriptions.** Icons are extracted at full resolution and cached. Descriptions come from the program's own version information.
 
 ![Search results for "terminal", including Windows apps](docs/screenshots/search.png)
 
 ![Open windows, ready to switch to](docs/screenshots/windows.png)
+
+## Layouts
+
+Nine ways to lay out the same list, for apps and open windows alike. Pick one in Settings (`Ctrl` + `,`) under **Layout**. No layout has an end: the last item is followed by the first, and the mouse wheel and arrow keys always move the selection.
+
+| | | |
+| :---: | :---: | :---: |
+| ![Focus Deck](docs/screenshots/layout-focus-deck.png) **Focus Deck**<br>Planks on a rope swing | ![Glass Drum](docs/screenshots/layout-glass-drum.png) **Glass Drum**<br>Cards round a turning cylinder | ![Octagons](docs/screenshots/layout-octagons.png) **Octagons**<br>Tiles and glass pegs on a drum |
+| ![Honeycomb](docs/screenshots/layout-honeycomb.png) **Honeycomb**<br>A comb wrapped round a drum | ![Bubbles](docs/screenshots/layout-bubbles.png) **Bubbles**<br>Adrift around your pick | ![Globe](docs/screenshots/layout-globe.png) **Globe**<br>Tiles on a glass sphere |
+| ![Film Loop](docs/screenshots/layout-film-loop.png) **Film Loop**<br>Frames on an endless strip | ![Dial](docs/screenshots/layout-dial.png) **Dial**<br>Graduated rings round your pick | ![Amphitheatre](docs/screenshots/layout-amphitheatre.png) **Amphitheatre**<br>Five tiers, with stairs |
+
+## Colour schemes
+
+Twelve schemes under Settings → **Backdrop** → **Color**: Ocean, Lagoon, Emerald, Moss, Amber, Ember, Crimson, Rose, Orchid, Amethyst, Indigo and Graphite. Turn on **Seasonal** and Swivl changes with the time of year. The same tab chooses what drifts behind the stage: dust, snow, leaves, cinders, blossoms and more.
+
+| | | |
+| :---: | :---: | :---: |
+| ![Amber](docs/screenshots/scheme-amber.png) **Amber** | ![Ember](docs/screenshots/scheme-ember.png) **Ember** | ![Emerald](docs/screenshots/scheme-emerald.png) **Emerald** |
+| ![Orchid](docs/screenshots/scheme-orchid.png) **Orchid** | ![Rose](docs/screenshots/scheme-rose.png) **Rose** | ![Graphite](docs/screenshots/scheme-graphite.png) **Graphite** |
 
 ## Keyboard
 
@@ -34,6 +54,8 @@ Everything is reachable without the mouse.
 | `Ctrl` + `H` | Hide the selected app |
 | `Ctrl` + `Shift` + `H` | Show hidden apps (`Enter` restores, `Esc` returns) |
 | `Ctrl` + `Del` | Delete the selected app entry or close the selected window |
+| `F4` or right click | Open the menu around the selected card |
+| `Ctrl` + `,` | Open or close Settings |
 | `F2` | Set launch aliases or rename a window |
 | `F5` | Scan & Reset options (Apps) or refresh open windows (Running) |
 | `F12` | Power menu |

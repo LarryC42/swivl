@@ -1,4 +1,4 @@
-use crate::ui::theme::{paint_radial_glow, ACCENT_CYAN, ACCENT_VIOLET};
+use crate::ui::theme::*;
 use egui::{Color32, Painter, Pos2, Stroke, Vec2};
 use std::f32::consts::{PI, TAU};
 
@@ -112,22 +112,27 @@ pub fn paint_3d_spinner(painter: &Painter, center: Pos2, radius: f32, time: f64)
         painter,
         center,
         radius * 1.45,
-        Color32::from_rgba_unmultiplied(ACCENT_CYAN.r(), ACCENT_CYAN.g(), ACCENT_CYAN.b(), 55),
+        Color32::from_rgba_unmultiplied(
+            accent_cyan().r(),
+            accent_cyan().g(),
+            accent_cyan().b(),
+            55,
+        ),
     );
 
-    draw_spinner_ring(painter, center, radius, t * 2.1, t * 1.3, ACCENT_CYAN);
+    draw_spinner_ring(painter, center, radius, t * 2.1, t * 1.3, accent_cyan());
     draw_spinner_ring(
         painter,
         center,
         radius * 0.74,
         -t * 1.7,
         t * 2.4,
-        ACCENT_VIOLET,
+        accent_violet(),
     );
 
     // Glowing central core orb
     let pulse = 0.85 + 0.15 * (t * 4.0).sin();
-    painter.circle_filled(center, (radius * 0.18 * pulse).max(2.0), ACCENT_CYAN);
+    painter.circle_filled(center, (radius * 0.18 * pulse).max(2.0), accent_cyan());
     painter.circle_filled(
         center - Vec2::splat(radius * 0.04),
         (radius * 0.08 * pulse).max(1.0),

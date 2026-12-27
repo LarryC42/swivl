@@ -33,27 +33,15 @@ impl PowerModalState {
 
     fn options(&self) -> Vec<(&'static str, PowerAction, Color32)> {
         let mut opts = vec![
-            (
-                "Shut down",
-                PowerAction::Shutdown,
-                ACCENT_RED,
-            ),
-            (
-                "Restart",
-                PowerAction::Restart,
-                ACCENT_BLUE,
-            ),
-            (
-                "Sign out",
-                PowerAction::SignOut,
-                ACCENT_VIOLET,
-            ),
+            ("Shut down", PowerAction::Shutdown, ACCENT_RED),
+            ("Restart", PowerAction::Restart, accent_blue()),
+            ("Sign out", PowerAction::SignOut, accent_violet()),
         ];
         if self.has_pending_update {
             opts.push((
                 "Update and shut down",
                 PowerAction::UpdateAndShutdown,
-                Color32::from_rgb(255, 150, 70),
+                rgb(255, 150, 70),
             ));
             opts.push((
                 "Update and restart",
@@ -120,8 +108,10 @@ impl PowerModalState {
                     .show(ui, |ui| {
                         ui.set_width(400.0);
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
-                        let (head, _) = ui
-                            .allocate_exact_size(Vec2::new(ui.available_width(), 30.0), Sense::hover());
+                        let (head, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 30.0),
+                            Sense::hover(),
+                        );
                         ui.painter().text(
                             head.left_center() + Vec2::new(4.0, 0.0),
                             Align2::LEFT_CENTER,
@@ -149,10 +139,13 @@ impl PowerModalState {
                         }
 
                         ui.add_space(9.0);
-                        let (row, _) = ui
-                            .allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
+                        let (row, _) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 22.0),
+                            Sense::hover(),
+                        );
                         let mut x = row.left() + 4.0;
-                        for (keys, label) in [(&["↑", "↓"][..], "Select"), (&["Enter"], "Confirm")] {
+                        for (keys, label) in [(&["↑", "↓"][..], "Select"), (&["Enter"], "Confirm")]
+                        {
                             for key in keys {
                                 x += paint_keycap(ui, Pos2::new(x, row.center().y), key, 1.0) + 3.0;
                             }
@@ -171,8 +164,13 @@ impl PowerModalState {
                             Pos2::new(row.right() - label.size().x - 44.0, row.top() - 3.0),
                             Pos2::new(row.right(), row.bottom() + 3.0),
                         );
-                        let resp = ui.interact(cancel, ui.id().with("power_cancel"), Sense::click());
-                        let lit = if resp.hovered() { Color32::WHITE } else { INK_DIM };
+                        let resp =
+                            ui.interact(cancel, ui.id().with("power_cancel"), Sense::click());
+                        let lit = if resp.hovered() {
+                            Color32::WHITE
+                        } else {
+                            INK_DIM
+                        };
                         let w = paint_keycap(
                             ui,
                             Pos2::new(cancel.left() + 2.0, row.center().y),
@@ -231,7 +229,9 @@ fn power_card(
     idx: usize,
 ) -> bool {
     let id = ui.id().with(("power_option", idx));
-    let t = ui.ctx().animate_bool_with_time(id.with("hero"), selected, 0.14);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("hero"), selected, 0.14);
     let (slot, resp) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), lerp(44.0, 70.0, t)),
         Sense::click(),
@@ -244,9 +244,9 @@ fn power_card(
         .expand2(Vec2::new(4.0 * t, 0.0))
         .translate(Vec2::new(0.0, -1.5 * t));
 
-    let mut slab = Slab::new(rect, lerp(13.0, 17.0, t), Color32::from_rgb(20, 25, 40));
-    slab.top = mix(Color32::from_rgb(28, 34, 52), tint, 0.04 + 0.4 * lit);
-    slab.bottom = mix(Color32::from_rgb(12, 15, 26), tint, 0.02 + 0.2 * lit);
+    let mut slab = Slab::new(rect, lerp(13.0, 17.0, t), rgb(20, 25, 40));
+    slab.top = mix(rgb(28, 34, 52), tint, 0.04 + 0.4 * lit);
+    slab.bottom = mix(rgb(12, 15, 26), tint, 0.02 + 0.2 * lit);
     slab.wash = Some((
         rect.left_center() + Vec2::new(34.0, 0.0),
         lerp(110.0, 330.0, t),
@@ -259,7 +259,7 @@ fn power_card(
     );
     slab.rim_bottom = fade(tint, 0.08 + 0.7 * lit);
     slab.thickness = 2.0 + 3.5 * t;
-    slab.edge = mix(Color32::from_rgb(5, 7, 13), tint, 0.08 + 0.3 * t);
+    slab.edge = mix(rgb(5, 7, 13), tint, 0.08 + 0.3 * t);
     slab.shadow = (8.0 + 20.0 * t, 3.0 + 8.0 * t, 0.35 + 0.3 * t);
     slab.glow = (t > 0.01).then(|| fade(tint, 0.6 * t));
     paint_slab(ui.painter(), &slab);
@@ -268,11 +268,18 @@ fn power_card(
     // The glyph sits in a lens that lights up with the card.
     let lens = Pos2::new(rect.left() + lerp(27.0, 36.0, t), rect.center().y);
     let radius = lerp(13.0, 19.0, t);
-    p.circle_filled(lens, radius, fade(mix(tint, Color32::BLACK, 0.35), 0.25 + 0.55 * lit));
+    p.circle_filled(
+        lens,
+        radius,
+        fade(mix(tint, Color32::BLACK, 0.35), 0.25 + 0.55 * lit),
+    );
     p.circle_stroke(
         lens,
         radius,
-        egui::Stroke::new(1.2_f32, fade(mix(tint, Color32::WHITE, 0.3 * lit), 0.4 + 0.6 * lit)),
+        egui::Stroke::new(
+            1.2_f32,
+            fade(mix(tint, Color32::WHITE, 0.3 * lit), 0.4 + 0.6 * lit),
+        ),
     );
     let glyph = mix(mix(tint, INK_DIM, 0.35), Color32::WHITE, lit);
     let size = lerp(14.0, 19.0, t);
@@ -305,11 +312,18 @@ fn power_card(
     }
 
     // Number key on resting cards; the hero shows what Enter will do.
-    let key = if t > 0.5 { "Enter".to_string() } else { (idx + 1).to_string() };
+    let key = if t > 0.5 {
+        "Enter".to_string()
+    } else {
+        (idx + 1).to_string()
+    };
     let key_w = if t > 0.5 { 40.0 } else { 22.0 };
     paint_keycap(
         ui,
-        Pos2::new(rect.right() - 14.0 - key_w, rect.top() + lerp(rect.height() * 0.5, 25.0, t)),
+        Pos2::new(
+            rect.right() - 14.0 - key_w,
+            rect.top() + lerp(rect.height() * 0.5, 25.0, t),
+        ),
         &key,
         (0.55 + 0.45 * lit) * (1.0 - 2.0 * (t - 0.5).abs()).mul_add(-0.6, 1.0),
     );

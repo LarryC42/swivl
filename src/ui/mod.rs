@@ -1,7 +1,10 @@
 pub mod about_modal;
+pub mod backdrop;
 pub mod card;
+pub mod controls;
 pub mod list;
 pub mod power_modal;
+pub mod radial;
+pub mod settings;
 pub mod symbols;
 pub mod theme;
-pub mod controls;

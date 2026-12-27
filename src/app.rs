@@ -4,15 +4,16 @@ use crate::cache::storage::{
 };
 use crate::indexer::build_available_index;
 use crate::model::{
-    looks_like_clutter, sort_available_entries, ActiveView, AppEntry, ItemKind, RunningEntry, UserConfig,
-    VirtualDesktopInfo,
+    looks_like_clutter, sort_available_entries, ActiveView, AppEntry, ItemKind, Layout,
+    RunningEntry, UserConfig, VirtualDesktopInfo,
 };
-use std::path::PathBuf;
 use crate::ui::about_modal::AboutModalState;
-use crate::ui::card::{show_card, CardModel, Chip};
-use crate::ui::controls::{self, button, tip, Icon};
-use crate::ui::list::FocusList;
+use crate::ui::card::{show_card, show_plate, CardModel, Chip};
+use crate::ui::controls::{self, tip, Icon};
+use crate::ui::list::{FocusList, Stage};
 use crate::ui::power_modal::PowerModalState;
+use crate::ui::radial::{Radial, RadialEvent, Target};
+use crate::ui::settings::{Settings, SettingsInfo, TAB_LIBRARY};
 use crate::ui::symbols::{paint_3d_spinner, paint_search_icon};
 use crate::ui::theme::*;
 use crate::windows_os::power::has_pending_windows_update;
@@ -23,6 +24,7 @@ use crate::windows_os::virtual_desktop::{assign_window_desktops, enumerate_virtu
 use egui::{pos2, vec2, Align2, Color32, Key, Rect, Sense, TextEdit, Ui};
 use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
+use std::path::PathBuf;
 
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -108,12 +110,17 @@ pub struct SwivlApp {
     rename_editor: Option<(String, String)>, // (exe_or_hwnd_key, input)
     item_editor: Option<(String, String, String, String)>, // (id, name, desc, args)
     edit_focus_title: bool,
-    scan_modal_open: bool,
+    settings: Settings,
+    /// The menu around a card, while one is open.
+    radial: Option<Radial>,
+    /// Settings changed mid-drag; saved once the pointer lets go.
+    unsaved: bool,
+    /// Wheel travel not yet spent on moving the selection.
+    wheel: f32,
     recently_closed: Vec<(isize, std::time::Instant)>,
     last_running_refresh: std::time::Instant,
     deck_apps: FocusList,
     deck_windows: FocusList,
-    deck_height: f32,
     /// Stage lighting, eased toward the focused item's colour.
     ambient: [f32; 3],
 }
@@ -132,6 +139,7 @@ impl SwivlApp {
 
         let (request, snapshots) = window_worker(cc.egui_ctx.clone());
         let hidden_ids = config.hidden.iter().cloned().collect();
+        controls::set_tips(config.look.tooltips);
         let mut app = Self {
             tray: crate::windows_os::tray::Tray::new(cc),
             request,
@@ -163,12 +171,14 @@ impl SwivlApp {
             rename_editor: None,
             item_editor: None,
             edit_focus_title: false,
-            scan_modal_open: false,
+            settings: Settings::default(),
+            radial: None,
+            unsaved: false,
+            wheel: 0.,
             recently_closed: Vec::new(),
             last_running_refresh: std::time::Instant::now(),
             deck_apps: FocusList::default(),
             deck_windows: FocusList::default(),
-            deck_height: 480.,
             ambient: [80., 150., 255.],
         };
         app.refilter();
@@ -191,6 +201,183 @@ impl SwivlApp {
         clear_index_cache();
         save_config(&self.config);
         self.refilter();
+    }
+
+    /// Scan again, first dropping what came from sources now switched off.
+    fn rescan(&mut self) {
+        let sources = &self.config.scan_sources;
+        self.available.retain(|e| match e.source.as_str() {
+            "Taskbar" => sources.taskbar,
+            "Pinned Start Menu" => sources.pinned_start,
+            "Desktop" | "Public Desktop" => sources.desktop,
+            "Start Menu" => sources.start_menu,
+            "Win+X" | "Control Panel" => sources.winx_cpl,
+            "PATH" => sources.path,
+            _ => true,
+        });
+        self.refilter();
+        if self.index_rx.is_none() {
+            self.index_rx = Some(start_index(&self.config));
+        }
+    }
+
+    fn set_layout(&mut self, layout: Layout) {
+        self.config.look.layout = layout;
+        save_config(&self.config);
+        self.deck_apps.deal();
+        self.deck_windows.deal();
+        self.scroll_to_selected = true;
+    }
+
+    fn stage(&self) -> Stage {
+        let look = &self.config.look;
+        let mut stage = Stage::new(look.layout, look.curvature);
+        if look.layout == Layout::Honeycomb {
+            // Room for the plate that spells out the focused cell.
+            stage.reserve = PLATE_H;
+        }
+        stage
+    }
+
+    fn deck(&self) -> &FocusList {
+        if self.view == ActiveView::Running {
+            &self.deck_windows
+        } else {
+            &self.deck_apps
+        }
+    }
+
+    /// Open the menu around the card in `row`, drawn at `card`.
+    fn open_menu(&mut self, row: usize, card: Rect, keyboard: bool) {
+        self.selected_idx = row;
+        let (target, icon, actions) = if self.view == ActiveView::Running {
+            let Some(w) = self.filtered_running.get(row).map(|&i| &self.running[i]) else {
+                return;
+            };
+            (
+                Target::Window(w.hwnd),
+                w.exe_path.clone(),
+                vec![Icon::Switch, Icon::Edit, Icon::Dismiss],
+            )
+        } else {
+            let Some(item) = self.selected_app() else {
+                return;
+            };
+            let actions = match self.view {
+                ActiveView::Hidden => vec![Icon::Unhide, Icon::Alias],
+                ActiveView::Suggested => vec![Icon::Hide, Icon::Keep],
+                _ => vec![
+                    Icon::Open,
+                    if item.pinned { Icon::Unpin } else { Icon::Pin },
+                    Icon::EditItem,
+                    Icon::Alias,
+                    Icon::Hide,
+                    Icon::Remove,
+                ],
+            };
+            (
+                Target::App(item.id.clone()),
+                Some(icon_source(item)),
+                actions,
+            )
+        };
+        // The dome stands over the card with its open side toward the
+        // card's icon and name; a small tile it simply covers.
+        let at = if card.width() > 460. {
+            pos2(card.left() + 400., card.center().y)
+        } else {
+            card.center()
+        };
+        self.radial = Some(Radial::new(target, icon, at, actions, keyboard));
+    }
+
+    fn remove_app(&mut self, id: &str, row: usize, reveal: bool) {
+        self.available.retain(|e| e.id != id);
+        self.config
+            .custom_items
+            .retain(|p| p.to_string_lossy().to_lowercase() != id.split('|').next().unwrap_or(""));
+        save_config(&self.config);
+        save_index_cache(&self.available);
+        self.refilter_keep_row(row, reveal);
+    }
+
+    fn close_running(&mut self, hwnd: isize, row: usize, reveal: bool) {
+        close_window(hwnd);
+        self.recently_closed.push((hwnd, std::time::Instant::now()));
+        self.running.retain(|r| r.hwnd != hwnd);
+        self.refilter_keep_row(row, reveal);
+    }
+
+    /// Carry out a menu choice on an app, wherever it now sits in the list.
+    fn act_on_app(&mut self, id: &str, action: Icon) {
+        let list = match self.view {
+            ActiveView::Available => &self.filtered_available,
+            ActiveView::Hidden => &self.filtered_hidden,
+            ActiveView::Suggested => &self.filtered_suggested,
+            ActiveView::Running => return,
+        };
+        let Some(row) = list.iter().position(|&i| self.available[i].id == id) else {
+            return;
+        };
+        self.selected_idx = row;
+        match action {
+            Icon::Open => self.launch_available_by_filtered_idx(row),
+            Icon::Pin | Icon::Unpin => self.toggle_pin(id),
+            Icon::EditItem => {
+                if let Some(item) = self.available.iter().find(|e| e.id == id) {
+                    self.item_editor = Some((
+                        item.id.clone(),
+                        item.name.clone(),
+                        item.description.clone(),
+                        item.args.clone().unwrap_or_default(),
+                    ));
+                    self.edit_focus_title = true;
+                }
+            }
+            Icon::Alias => {
+                let existing = self
+                    .config
+                    .aliases
+                    .get(id)
+                    .map(|v| v.join(", "))
+                    .unwrap_or_default();
+                self.alias_editor = Some((id.to_string(), existing));
+            }
+            Icon::Hide => self.set_hidden(id, true),
+            Icon::Unhide => self.set_hidden(id, false),
+            Icon::Keep => self.keep_suggested(id),
+            Icon::Remove => self.remove_app(id, row, false),
+            _ => {}
+        }
+    }
+
+    /// Carry out a menu choice on a window, if it is still open.
+    fn act_on_window(&mut self, hwnd: isize, action: Icon) {
+        let Some(row) = self
+            .filtered_running
+            .iter()
+            .position(|&i| self.running[i].hwnd == hwnd)
+        else {
+            return;
+        };
+        self.selected_idx = row;
+        match action {
+            Icon::Switch => {
+                if focus_window(hwnd) {
+                    self.tray.hide();
+                }
+            }
+            Icon::Edit => {
+                let w = &self.running[self.filtered_running[row]];
+                let title = w
+                    .custom_name
+                    .clone()
+                    .unwrap_or_else(|| tidy_title(&w.title).into_owned());
+                self.rename_editor = Some((format!("hwnd:{hwnd}"), title));
+            }
+            Icon::Dismiss => self.close_running(hwnd, row, false),
+            _ => {}
+        }
     }
 
     fn refresh_running(&mut self) {
@@ -460,6 +647,7 @@ impl SwivlApp {
 
     fn switch_view(&mut self, view: ActiveView) {
         self.launch_error = None;
+        self.radial = None;
         if self.view != view {
             match self.view {
                 ActiveView::Available => self.saved_available_idx = self.selected_idx,
@@ -507,13 +695,17 @@ impl SwivlApp {
             }
         }
         if consume(ctx, egui::Modifiers::NONE, Key::F5) {
-            if self.scan_modal_open {
-                self.scan_modal_open = false;
-            } else if self.view == ActiveView::Running {
+            if self.view == ActiveView::Running {
                 self.refresh_running();
             } else {
-                self.scan_modal_open = true;
+                self.settings.toggle_tab(TAB_LIBRARY);
             }
+        }
+        if consume(ctx, egui::Modifiers::CTRL, Key::Comma) {
+            self.settings.toggle();
+        }
+        if consume(ctx, egui::Modifiers::CTRL, Key::L) {
+            self.set_layout(self.config.look.layout.next());
         }
         if consume(ctx, egui::Modifiers::NONE, Key::F11) {
             controls::maximize(ctx);
@@ -524,9 +716,24 @@ impl SwivlApp {
         if self.alias_editor.is_some()
             || self.rename_editor.is_some()
             || self.item_editor.is_some()
-            || self.scan_modal_open
+            // The menu around a card reads its own keys.
+            || self.radial.is_some()
         {
             return;
+        }
+        if self.settings.open {
+            if consume(ctx, egui::Modifiers::NONE, Key::Escape) {
+                self.settings.open = false;
+            }
+            if consume(
+                ctx,
+                egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+                Key::Tab,
+            ) {
+                self.settings.turn(false);
+            } else if consume(ctx, egui::Modifiers::CTRL, Key::Tab) {
+                self.settings.turn(true);
+            }
         }
         if consume(ctx, egui::Modifiers::NONE, Key::F1) {
             self.power_modal.open = false;
@@ -594,6 +801,12 @@ impl SwivlApp {
             }
             return;
         }
+        if consume(ctx, egui::Modifiers::NONE, Key::F4) {
+            if let Some(card) = self.deck().selected_rect().filter(|_| self.rows() > 0) {
+                self.open_menu(self.selected_idx, card, true);
+            }
+            return;
+        }
         if self.view == ActiveView::Available && consume(ctx, egui::Modifiers::CTRL, Key::P) {
             if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
                 self.toggle_pin(&self.available[idx].id.clone());
@@ -611,9 +824,8 @@ impl SwivlApp {
                 self.set_hidden(&id, true);
             }
         }
-        let ctrl = |ctx: &egui::Context, key| {
-            ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, key))
-        };
+        let ctrl =
+            |ctx: &egui::Context, key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, key));
         if self.view == ActiveView::Hidden && !self.suggested.is_empty() && ctrl(ctx, Key::R) {
             self.switch_view(ActiveView::Suggested);
         }
@@ -626,13 +838,80 @@ impl SwivlApp {
         let len = self.rows();
 
         if len > 0 {
-            let page = FocusList::page(self.deck_height);
+            let (page, cols) = (self.deck().page(), self.deck().cols());
             let prev = self.selected_idx;
+            // On an endless drum the ends of the list meet.
+            let wraps = self.config.look.layout.wraps();
+            // The wheel moves the selection, a notch at a time, and the
+            // stage turns to follow: the selection never rolls out of view.
+            if !self.settings.open {
+                let rolled = ctx.input_mut(|i| {
+                    i.raw_scroll_delta = egui::Vec2::ZERO;
+                    std::mem::take(&mut i.smooth_scroll_delta).y
+                });
+                self.wheel += rolled;
+                const NOTCH: f32 = 36.;
+                while self.wheel.abs() >= NOTCH {
+                    let down = self.wheel < 0.;
+                    self.wheel -= NOTCH.copysign(self.wheel);
+                    self.selected_idx = if down {
+                        if self.selected_idx + cols < len {
+                            self.selected_idx + cols
+                        } else if wraps {
+                            self.selected_idx % cols
+                        } else {
+                            self.selected_idx
+                        }
+                    } else if self.selected_idx >= cols {
+                        self.selected_idx - cols
+                    } else if wraps {
+                        ((len - 1) / cols * cols + self.selected_idx).min(len - 1)
+                    } else {
+                        self.selected_idx
+                    };
+                }
+                if rolled == 0. && self.wheel.abs() < NOTCH * 0.5 {
+                    self.wheel = 0.;
+                }
+            }
             if consume(ctx, egui::Modifiers::NONE, Key::ArrowDown) {
-                self.selected_idx = (self.selected_idx + 1).min(len - 1);
+                self.selected_idx = if self.selected_idx + cols < len {
+                    self.selected_idx + cols
+                } else if wraps {
+                    self.selected_idx % cols
+                } else {
+                    len - 1
+                };
             }
             if consume(ctx, egui::Modifiers::NONE, Key::ArrowUp) {
-                self.selected_idx = self.selected_idx.saturating_sub(1);
+                if self.selected_idx >= cols {
+                    self.selected_idx -= cols;
+                } else if wraps {
+                    let last_row = (len - 1) / cols * cols;
+                    self.selected_idx = (last_row + self.selected_idx).min(len - 1);
+                }
+            }
+            // Where items sit side by side, left and right step through them.
+            if cols > 1
+                || self.config.look.layout.streams()
+                || matches!(self.config.look.layout, Layout::Lattice | Layout::Honeycomb)
+            {
+                if consume(ctx, egui::Modifiers::NONE, Key::ArrowRight) {
+                    self.selected_idx = if self.selected_idx + 1 < len {
+                        self.selected_idx + 1
+                    } else if wraps {
+                        0
+                    } else {
+                        len - 1
+                    };
+                }
+                if consume(ctx, egui::Modifiers::NONE, Key::ArrowLeft) {
+                    self.selected_idx = match self.selected_idx.checked_sub(1) {
+                        Some(row) => row,
+                        None if wraps => len - 1,
+                        None => 0,
+                    };
+                }
             }
             if consume(ctx, egui::Modifiers::NONE, Key::PageDown) {
                 self.selected_idx = (self.selected_idx + page).min(len - 1);
@@ -700,30 +979,13 @@ impl SwivlApp {
             if consume(ctx, egui::Modifiers::CTRL, Key::Delete) {
                 match self.view {
                     ActiveView::Available => {
-                        if let Some(&idx) = self.filtered_available.get(self.selected_idx) {
-                            if let Some(item) = self.available.get(idx).cloned() {
-                                let prev_row = self.selected_idx;
-                                self.available.retain(|e| e.id != item.id);
-                                self.config.custom_items.retain(|p| {
-                                    p.to_string_lossy().to_lowercase()
-                                        != item.id.split('|').next().unwrap_or("")
-                                });
-                                save_config(&self.config);
-                                save_index_cache(&self.available);
-                                self.refilter_keep_row(prev_row, true);
-                            }
+                        if let Some(id) = self.selected_app().map(|a| a.id.clone()) {
+                            self.remove_app(&id, self.selected_idx, true);
                         }
                     }
                     ActiveView::Running => {
                         if let Some(&idx) = self.filtered_running.get(self.selected_idx) {
-                            if let Some(w) = self.running.get(idx) {
-                                let hwnd = w.hwnd;
-                                let prev_row = self.selected_idx;
-                                close_window(hwnd);
-                                self.recently_closed.push((hwnd, std::time::Instant::now()));
-                                self.running.retain(|r| r.hwnd != hwnd);
-                                self.refilter_keep_row(prev_row, true);
-                            }
+                            self.close_running(self.running[idx].hwnd, self.selected_idx, true);
                         }
                     }
                     _ => {}
@@ -770,7 +1032,11 @@ fn start_index(config: &UserConfig) -> Receiver<Vec<AppEntry>> {
 }
 
 fn icon_source(item: &AppEntry) -> PathBuf {
-    let arg = || item.args.as_deref().map(|a| PathBuf::from(a.trim_matches('"')));
+    let arg = || {
+        item.args
+            .as_deref()
+            .map(|a| PathBuf::from(a.trim_matches('"')))
+    };
     match item.kind {
         ItemKind::Location => item.working_dir.clone(),
         ItemKind::ControlPanel => arg(),
@@ -785,6 +1051,57 @@ fn icon_source(item: &AppEntry) -> PathBuf {
         _ => None,
     }
     .unwrap_or_else(|| item.path.clone())
+}
+
+/// Height kept under the honeycomb for the plate naming the focused cell.
+const PLATE_H: f32 = 68.;
+
+fn plate_rect(row: Rect) -> Rect {
+    Rect::from_min_max(row.min + vec2(12., 4.), row.max - vec2(18., 8.))
+}
+
+fn app_chips(item: &AppEntry) -> Vec<Chip> {
+    let mut chips = Vec::new();
+    if item.is_console && item.kind == ItemKind::Executable {
+        chips.push(Chip::new("CONSOLE", ACCENT_GREEN));
+    }
+    if let Some(label) = item.kind.badge_label() {
+        chips.push(Chip::new(label, accent_blue()));
+    }
+    chips
+}
+
+/// Everything a card says about a running window.
+struct WindowWords {
+    title: String,
+    subtitle: String,
+    detail: String,
+    chips: Vec<Chip>,
+}
+
+fn window_words(w: &RunningEntry, many_desktops: bool) -> WindowWords {
+    let tidy = tidy_title(&w.title);
+    // Say which program owns the window, unless the title already does.
+    let subtitle = if w.custom_name.is_some() {
+        format!("{}   ·   {tidy}", w.app_name)
+    } else if tidy.to_lowercase().contains(&w.app_name.to_lowercase()) {
+        String::new()
+    } else {
+        w.app_name.clone()
+    };
+    let mut chips = Vec::new();
+    if let Some(name) = w.desktop_name.as_ref().filter(|_| many_desktops) {
+        chips.push(Chip::new(name.to_uppercase(), accent_violet()));
+    }
+    WindowWords {
+        title: w.custom_name.clone().unwrap_or_else(|| tidy.into_owned()),
+        subtitle,
+        detail: match &w.desktop_name {
+            Some(desktop) => format!("{}   ·   {desktop}", w.exe_name),
+            None => w.exe_name.clone(),
+        },
+        chips,
+    }
 }
 
 fn subtitle_for(item: &AppEntry) -> &str {
@@ -824,7 +1141,7 @@ fn detail_for(item: &AppEntry) -> String {
 
 impl eframe::App for SwivlApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        BG_DEEP.to_normalized_gamma_f32()
+        bg_deep().to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -845,6 +1162,8 @@ impl eframe::App for SwivlApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.power_modal.open = false;
             self.about_modal.open = false;
+            self.settings.open = false;
+            self.radial = None;
             self.select_all_query = true;
             self.refresh_running();
         }
@@ -978,24 +1297,30 @@ impl eframe::App for SwivlApp {
         }
         self.handle_keys(ctx);
 
+        if set_scheme(self.config.look.scheme_now()) {
+            apply_swivl_theme(ctx);
+        }
         let time = ctx.input(|i| i.time);
-        if ctx.input(|i| i.focused) {
-            // Keeps the dust drifting; everything else repaints on demand.
+        if self.config.look.backdrop != crate::model::Backdrop::None && ctx.input(|i| i.focused) {
+            // Keeps the backdrop moving; everything else repaints on demand.
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
         let [r, g, b] = self.ambient;
-        paint_backdrop(
+        crate::ui::backdrop::paint(
             &ctx.layer_painter(egui::LayerId::background()),
             ctx.screen_rect(),
             time,
             Color32::from_rgb(r as u8, g as u8, b as u8),
+            self.config.look.backdrop,
         );
 
-        egui::TopBottomPanel::bottom("hints")
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 0)))
-            .exact_height(34.)
-            .show_separator_line(false)
-            .show(ctx, |ui| self.show_hints(ui));
+        if self.config.look.hints {
+            egui::TopBottomPanel::bottom("hints")
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(20, 0)))
+                .exact_height(34.)
+                .show_separator_line(false)
+                .show(ctx, |ui| self.show_hints(ui));
+        }
 
         let mut focus_tint = None;
         egui::CentralPanel::default()
@@ -1003,7 +1328,7 @@ impl eframe::App for SwivlApp {
                 left: 8,
                 right: 8,
                 top: 10,
-                bottom: 0,
+                bottom: if self.config.look.hints { 0 } else { 8 },
             }))
             .show(ctx, |ui| {
                 controls::resize(ui);
@@ -1048,9 +1373,9 @@ impl eframe::App for SwivlApp {
 
         // Ease the stage lighting toward whatever is in focus.
         let goal = focus_tint.unwrap_or(match self.view {
-            ActiveView::Available => ACCENT_BLUE,
+            ActiveView::Available => accent_blue(),
             ActiveView::Hidden | ActiveView::Suggested => ACCENT_GOLD,
-            ActiveView::Running => ACCENT_VIOLET,
+            ActiveView::Running => accent_violet(),
         });
         let k = 1. - (-ctx.input(|i| i.stable_dt).min(0.05) * 4.).exp();
         let mut moving = false;
@@ -1063,8 +1388,53 @@ impl eframe::App for SwivlApp {
             ctx.request_repaint();
         }
 
+        if let Some(menu) = &mut self.radial {
+            let hub = menu.icon.as_deref().and_then(|p| self.icons.get(p));
+            match menu.show(ctx, hub) {
+                RadialEvent::Open => {}
+                RadialEvent::Gone => self.radial = None,
+                RadialEvent::Chose(action) => match menu.target.clone() {
+                    Target::App(id) => self.act_on_app(&id, action),
+                    Target::Window(hwnd) => self.act_on_window(hwnd, action),
+                },
+            }
+        }
+
+        let info = SettingsInfo {
+            apps: self.available.len(),
+            hidden: self.hidden_ids.len(),
+            suggested: self.suggested.len(),
+            scanning: self.index_rx.is_some(),
+        };
+        let asked = self.settings.show(ctx, &mut self.config, &info);
+        self.unsaved |= asked.save;
+        if self.unsaved && !ctx.input(|i| i.pointer.any_down()) {
+            self.unsaved = false;
+            controls::set_tips(self.config.look.tooltips);
+            save_config(&self.config);
+        }
+        if asked.deal {
+            self.deck_apps.deal();
+            self.deck_windows.deal();
+            self.scroll_to_selected = true;
+        }
+        if asked.rescan {
+            self.rescan();
+        }
+        if asked.reset {
+            self.reset_all();
+        }
+        if asked.hidden {
+            self.switch_view(ActiveView::Hidden);
+        }
+        if asked.power {
+            self.power_modal.toggle();
+        }
+        if asked.about {
+            self.about_modal.toggle();
+        }
+
         self.show_editors(ctx);
-        self.show_scan_modal(ctx);
         self.about_modal.show(
             ctx,
             self.available.len(),
@@ -1119,32 +1489,24 @@ impl SwivlApp {
                 ui.add_space(4.);
                 controls::window_buttons(ui);
                 ui.add_space(10.);
-                ui.spacing_mut().item_spacing.x = 8.;
-                if button(ui, Icon::Power) {
-                    self.power_modal.toggle();
+                // One key for everything else: it opens the settings panel
+                // and stays lit while the panel is out.
+                let (key, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
+                let lit = ui.ctx().animate_bool_with_time(
+                    ui.id().with("menu_lit"),
+                    self.settings.open,
+                    0.18,
+                );
+                if controls::icon_button_lit(ui, key, Icon::Menu, 1., lit) {
+                    self.settings.toggle();
                 }
-                if button(ui, Icon::Info) {
-                    self.about_modal.toggle();
-                }
-                if button(ui, Icon::Scan) {
-                    if self.view == ActiveView::Running {
-                        self.refresh_running();
-                    } else {
-                        self.scan_modal_open = !self.scan_modal_open;
-                    }
-                }
-                let (eye, _) = ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
-                let pressed = controls::icon_button_at(ui, eye, Icon::Hidden, 1.);
                 if !self.suggested.is_empty()
                     && matches!(self.view, ActiveView::Available | ActiveView::Running)
                 {
                     // A quiet nudge: there is clutter Swivl could put away.
-                    let dot = eye.right_top() + vec2(-5., 4.);
-                    ui.painter().circle_filled(dot, 4.5, BG_DEEP);
+                    let dot = key.right_top() + vec2(-5., 4.);
+                    ui.painter().circle_filled(dot, 4.5, bg_deep());
                     ui.painter().circle_filled(dot, 3.2, ACCENT_GOLD);
-                }
-                if pressed {
-                    self.toggle_hidden_view();
                 }
             });
         });
@@ -1157,9 +1519,9 @@ impl SwivlApp {
         let [r, g, b] = self.ambient;
         let ambient = Color32::from_rgb(r as u8, g as u8, b as u8);
         let typing = !self.query.is_empty();
-        let mut well = Slab::new(rect, 15., Color32::from_rgb(7, 10, 18));
-        well.top = Color32::from_rgb(3, 5, 10);
-        well.bottom = mix(Color32::from_rgb(12, 16, 28), ambient, 0.1);
+        let mut well = Slab::new(rect, 15., rgb(7, 10, 18));
+        well.top = rgb(3, 5, 10);
+        well.bottom = mix(rgb(12, 16, 28), ambient, 0.1);
         well.wash = Some((rect.left_bottom(), 380., fade(ambient, 0.3)));
         well.rim_top = Color32::from_black_alpha(190);
         well.rim_bottom = fade(
@@ -1257,19 +1619,20 @@ impl SwivlApp {
             self.select_all_query = false;
             if !self.query.is_empty() {
                 let len = self.query.chars().count();
-                search_output.state.cursor.set_char_range(Some(
-                    egui::text::CCursorRange::two(
+                search_output
+                    .state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
                         egui::text::CCursor::new(0),
                         egui::text::CCursor::new(len),
-                    ),
-                ));
+                    )));
                 search_output.state.store(ui.ctx(), search.id);
             }
         }
         if self.alias_editor.is_none()
             && self.rename_editor.is_none()
             && self.item_editor.is_none()
-            && !self.scan_modal_open
+            && self.radial.is_none()
             && !self.power_modal.open
             && !self.about_modal.open
         {
@@ -1295,6 +1658,7 @@ impl SwivlApp {
             ActiveView::Available => &[
                 (&["↑", "↓"], "Navigate"),
                 (&["Enter"], "Open"),
+                (&["F4"], "Menu"),
                 (&["Tab"], "Windows"),
                 (&["Ctrl", "P"], "Pin"),
                 (&["Ctrl", "E"], "Edit"),
@@ -1317,6 +1681,7 @@ impl SwivlApp {
             ActiveView::Running => &[
                 (&["↑", "↓"], "Navigate"),
                 (&["Enter"], "Switch"),
+                (&["F4"], "Menu"),
                 (&["Tab"], "Apps"),
                 (&["Ctrl", "Del"], "Close"),
                 (&["F2"], "Rename"),
@@ -1365,7 +1730,7 @@ impl SwivlApp {
     fn show_empty(&self, ui: &mut Ui, time: f64) {
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         let center = rect.center() - vec2(0., 40.);
-        paint_radial_glow(ui.painter(), center, 120., fade(NEUTRAL_TINT, 0.12));
+        paint_radial_glow(ui.painter(), center, 120., fade(neutral_tint(), 0.12));
         paint_3d_spinner(ui.painter(), center, 30., time * 0.35);
         let (title, hint) = if self.query.is_empty() && self.view == ActiveView::Hidden {
             ("Nothing is hidden".to_string(), "returns to your apps")
@@ -1399,7 +1764,7 @@ impl SwivlApp {
         if self.available.is_empty() && self.index_rx.is_some() {
             let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
             let center = rect.center() - vec2(0., 34.);
-            paint_radial_glow(ui.painter(), center, 150., fade(ACCENT_CYAN, 0.14));
+            paint_radial_glow(ui.painter(), center, 150., fade(accent_cyan(), 0.14));
             paint_3d_spinner(ui.painter(), center, 38., time);
             ui.painter().text(
                 center + vec2(0., 68.),
@@ -1425,20 +1790,22 @@ impl SwivlApp {
             ui.ctx().request_repaint();
             return None;
         }
-        let mut keep: Option<(usize, String)> = None;
         let total = self.rows();
         let selected = self.selected_idx;
         let reveal = std::mem::take(&mut self.scroll_to_selected);
         let scale = ui.ctx().pixels_per_point();
-        self.deck_height = ui.available_height();
-        let mut open_edit: Option<(usize, String)> = None;
-        let mut delete_id: Option<(usize, String)> = None;
-        let mut set_hidden: Option<(usize, String, bool)> = None;
-        let mut pin_toggle: Option<(usize, String)> = None;
-        let mut open_alias: Option<(usize, String)> = None;
+        let stage = self.stage();
         let mut clicked_row: Option<usize> = None;
         let mut launch_row: Option<usize> = None;
+        let mut menu_row: Option<(usize, Rect)> = None;
         let mut focus_tint = None;
+        let enter_hint = if hidden_view {
+            "Restore"
+        } else if review {
+            "Hide"
+        } else {
+            "Open"
+        };
 
         let (available, filtered, icons) = (
             &self.available,
@@ -1452,19 +1819,13 @@ impl SwivlApp {
             &mut self.icons,
         );
         self.deck_apps
-            .show(ui, total, selected, reveal, |ui, slot| {
+            .show(ui, stage, total, selected, reveal, |ui, slot| {
                 let Some(item) = filtered.get(slot.row).map(|&i| &available[i]) else {
                     return;
                 };
                 let source = icon_source(item);
                 icons.request(&source, scale);
-                let mut chips = Vec::new();
-                if item.is_console && item.kind == ItemKind::Executable {
-                    chips.push(Chip::new("CONSOLE", ACCENT_GREEN));
-                }
-                if let Some(label) = item.kind.badge_label() {
-                    chips.push(Chip::new(label, ACCENT_BLUE));
-                }
+                let chips = app_chips(item);
                 let detail = if slot.hero > 0.05 {
                     detail_for(item)
                 } else {
@@ -1480,44 +1841,42 @@ impl SwivlApp {
                         detail: &detail,
                         chips: &chips,
                         pinned: item.pinned,
-                        actions: if hidden_view {
-                            &[Icon::Unhide]
-                        } else if review {
-                            &[Icon::Hide, Icon::Keep]
-                        } else if item.pinned {
-                            &[Icon::Unpin, Icon::Alias, Icon::EditItem, Icon::Hide, Icon::Remove]
-                        } else {
-                            &[Icon::Pin, Icon::Alias, Icon::EditItem, Icon::Hide, Icon::Remove]
-                        },
-                        enter_hint: if hidden_view {
-                            "Restore"
-                        } else if review {
-                            "Hide"
-                        } else {
-                            "Open"
-                        },
+                        enter_hint,
                     },
                 );
                 if slot.selected {
                     focus_tint = Some(out.tint);
                 }
-                match out.action {
-                    Some(Icon::Alias) => open_alias = Some((slot.row, item.id.clone())),
-                    Some(Icon::EditItem) => open_edit = Some((slot.row, item.id.clone())),
-                    Some(Icon::Remove) => delete_id = Some((slot.row, item.id.clone())),
-                    Some(Icon::Hide) => set_hidden = Some((slot.row, item.id.clone(), true)),
-                    Some(Icon::Unhide) => set_hidden = Some((slot.row, item.id.clone(), false)),
-                    Some(Icon::Keep) => keep = Some((slot.row, item.id.clone())),
-                    Some(_) => pin_toggle = Some((slot.row, item.id.clone())),
-                    None => {
-                        if out.response.double_clicked() {
-                            launch_row = Some(slot.row);
-                        } else if out.response.clicked() {
-                            clicked_row = Some(slot.row);
-                        }
+                // A click selects; a click on the selection opens it.
+                if out.response.secondary_clicked() {
+                    menu_row = Some((slot.row, slot.hit));
+                } else if out.response.clicked() {
+                    if slot.selected {
+                        launch_row = Some(slot.row);
+                    } else {
+                        clicked_row = Some(slot.row);
                     }
                 }
             });
+        if stage.reserve > 0. {
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), stage.reserve), Sense::hover());
+            if let Some(item) = filtered.get(selected).map(|&i| &available[i]) {
+                show_plate(
+                    ui,
+                    plate_rect(rect),
+                    &CardModel {
+                        icon: icons.get(&icon_source(item)),
+                        title: &item.name,
+                        subtitle: subtitle_for(item),
+                        detail: &detail_for(item),
+                        chips: &app_chips(item),
+                        pinned: item.pinned,
+                        enter_hint,
+                    },
+                );
+            }
+        }
 
         if let Some(row) = clicked_row {
             self.selected_idx = row;
@@ -1526,52 +1885,15 @@ impl SwivlApp {
         if let Some(row) = launch_row {
             self.selected_idx = row;
             if hidden_view || review {
-                set_hidden = self.selected_app().map(|a| (row, a.id.clone(), review));
+                if let Some(id) = self.selected_app().map(|a| a.id.clone()) {
+                    self.set_hidden(&id, review);
+                }
             } else {
                 self.launch_available_by_filtered_idx(row);
             }
         }
-        if let Some((row, id)) = open_edit {
-            self.selected_idx = row;
-            if let Some(item) = self.available.iter().find(|e| e.id == id) {
-                self.item_editor = Some((
-                    item.id.clone(),
-                    item.name.clone(),
-                    item.description.clone(),
-                    item.args.clone().unwrap_or_default(),
-                ));
-                self.edit_focus_title = true;
-            }
-        }
-        if let Some((acted_row, id)) = delete_id {
-            self.available.retain(|e| e.id != id);
-            self.config
-                .custom_items
-                .retain(|p| p.to_string_lossy().to_lowercase() != id.split('|').next().unwrap_or(""));
-            save_config(&self.config);
-            save_index_cache(&self.available);
-            self.refilter_keep_row(acted_row, false);
-        }
-        if let Some((acted_row, id, hide)) = set_hidden {
-            self.selected_idx = acted_row;
-            self.set_hidden(&id, hide);
-        } else if let Some((acted_row, id)) = keep {
-            self.selected_idx = acted_row;
-            self.keep_suggested(&id);
-        }
-        if let Some((acted_row, id)) = pin_toggle {
-            self.selected_idx = acted_row;
-            self.toggle_pin(&id);
-        }
-        if let Some((acted_row, id)) = open_alias {
-            self.selected_idx = acted_row;
-            let existing = self
-                .config
-                .aliases
-                .get(&id)
-                .map(|v| v.join(", "))
-                .unwrap_or_default();
-            self.alias_editor = Some((id, existing));
+        if let Some((row, card)) = menu_row {
+            self.open_menu(row, card, false);
         }
         focus_tint
     }
@@ -1582,7 +1904,7 @@ impl SwivlApp {
     fn show_suggestion(&mut self, ui: &mut Ui) -> bool {
         let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.), Sense::hover());
         let rect = outer.shrink2(vec2(12., 3.));
-        let mut slab = Slab::new(rect, 14., mix(Color32::from_rgb(24, 28, 40), ACCENT_GOLD, 0.1));
+        let mut slab = Slab::new(rect, 14., mix(rgb(24, 28, 40), ACCENT_GOLD, 0.1));
         slab.wash = Some((rect.left_center(), 420., fade(ACCENT_GOLD, 0.3)));
         slab.rim_top = mix(Color32::from_white_alpha(60), ACCENT_GOLD, 0.5);
         slab.rim_bottom = fade(ACCENT_GOLD, 0.35);
@@ -1593,18 +1915,25 @@ impl SwivlApp {
         let review = self.view == ActiveView::Suggested;
         let buttons = if review { 220. } else { 320. };
         let noun = if n == 1 { "app" } else { "apps" };
-        let (title, sub) = if review {
-            (
-                format!("Reviewing {n} suggested {noun}"),
-                "Enter hides one, Ctrl+K keeps one, Ctrl+Enter hides all that remain.",
-            )
-        } else {
-            (
+        let (title, sub) =
+            if review {
+                (
+                    format!("Reviewing {n} suggested {noun}"),
+                    "Enter hides one, Ctrl+K keeps one, Ctrl+Enter hides all that remain.",
+                )
+            } else {
+                (
                 format!("{n} {noun} look{} like clutter", if n == 1 { "s" } else { "" }),
                 "Uninstallers, readmes, licenses and help links. Hidden apps can be restored here.",
             )
-        };
-        let title = line(ui, &title, font_bold(15.), Color32::WHITE, rect.width() - buttons - 40.);
+            };
+        let title = line(
+            ui,
+            &title,
+            font_bold(15.),
+            Color32::WHITE,
+            rect.width() - buttons - 40.,
+        );
         let sub = line(ui, sub, font(12.), INK_DIM, rect.width() - buttons - 40.);
         ui.painter()
             .galley(rect.left_top() + vec2(18., 9.), title, INK);
@@ -1660,292 +1989,80 @@ impl SwivlApp {
         let reveal = std::mem::take(&mut self.scroll_to_selected);
         let scale = ui.ctx().pixels_per_point();
         let many_desktops = self.desktops.len() > 1;
-        self.deck_height = ui.available_height();
+        let stage = self.stage();
         let mut to_focus: Option<isize> = None;
-        let mut to_close: Option<(usize, isize)> = None;
-        let mut to_rename: Option<(usize, String, String)> = None;
         let mut clicked_row: Option<usize> = None;
+        let mut menu_row: Option<(usize, Rect)> = None;
         let mut focus_tint = None;
 
         let (running, filtered, icons) = (&self.running, &self.filtered_running, &mut self.icons);
         self.deck_windows
-            .show(ui, total, selected, reveal, |ui, slot| {
+            .show(ui, stage, total, selected, reveal, |ui, slot| {
                 let w = &running[filtered[slot.row]];
                 if let Some(exe) = &w.exe_path {
                     icons.request(exe, scale);
                 }
-                let tidy = tidy_title(&w.title);
-                let title = w.custom_name.as_deref().unwrap_or(&tidy);
-                // Say which program owns the window, unless the title already does.
-                let subtitle = if w.custom_name.is_some() {
-                    format!("{}   ·   {tidy}", w.app_name)
-                } else if tidy.to_lowercase().contains(&w.app_name.to_lowercase()) {
-                    String::new()
-                } else {
-                    w.app_name.clone()
-                };
-                let mut chips = Vec::new();
-                if let Some(name) = w.desktop_name.as_ref().filter(|_| many_desktops) {
-                    chips.push(Chip::new(name.to_uppercase(), ACCENT_VIOLET));
-                }
-                let detail = match (slot.hero > 0.05, &w.desktop_name) {
-                    (false, _) => String::new(),
-                    (true, Some(desktop)) => format!("{}   ·   {desktop}", w.exe_name),
-                    (true, None) => w.exe_name.clone(),
-                };
+                let words = window_words(w, many_desktops);
                 let out = show_card(
                     ui,
                     slot,
                     &CardModel {
                         icon: w.exe_path.as_deref().and_then(|p| icons.get(p)),
-                        title,
-                        subtitle: &subtitle,
-                        detail: &detail,
-                        chips: &chips,
+                        title: &words.title,
+                        subtitle: &words.subtitle,
+                        detail: if slot.hero > 0.05 { &words.detail } else { "" },
+                        chips: &words.chips,
                         pinned: false,
-                        actions: &[Icon::Dismiss, Icon::Edit],
                         enter_hint: "Switch",
                     },
                 );
                 if slot.selected {
                     focus_tint = Some(out.tint);
                 }
-                match out.action {
-                    Some(Icon::Dismiss) => to_close = Some((slot.row, w.hwnd)),
-                    Some(_) => {
-                        to_rename = Some((slot.row, format!("hwnd:{}", w.hwnd), title.to_string()));
-                    }
-                    None => {
-                        if out.response.clicked() {
-                            clicked_row = Some(slot.row);
-                            to_focus = Some(w.hwnd);
-                        }
+                if out.response.secondary_clicked() {
+                    menu_row = Some((slot.row, slot.hit));
+                } else if out.response.clicked() {
+                    if slot.selected {
+                        to_focus = Some(w.hwnd);
+                    } else {
+                        clicked_row = Some(slot.row);
                     }
                 }
             });
+        if stage.reserve > 0. {
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), stage.reserve), Sense::hover());
+            if let Some(w) = filtered.get(selected).map(|&i| &running[i]) {
+                let words = window_words(w, many_desktops);
+                show_plate(
+                    ui,
+                    plate_rect(rect),
+                    &CardModel {
+                        icon: w.exe_path.as_deref().and_then(|p| icons.get(p)),
+                        title: &words.title,
+                        subtitle: &words.subtitle,
+                        detail: &words.detail,
+                        chips: &words.chips,
+                        pinned: false,
+                        enter_hint: "Switch",
+                    },
+                );
+            }
+        }
 
         if let Some(row) = clicked_row {
             self.selected_idx = row;
+            self.scroll_to_selected = true;
         }
         if let Some(hwnd) = to_focus {
             if focus_window(hwnd) {
                 self.tray.hide();
             }
         }
-        if let Some((acted_row, hwnd)) = to_close {
-            close_window(hwnd);
-            self.recently_closed.push((hwnd, std::time::Instant::now()));
-            self.running.retain(|r| r.hwnd != hwnd);
-            self.refilter_keep_row(acted_row, false);
-        }
-        if let Some((acted_row, key, cur_title)) = to_rename {
-            self.selected_idx = acted_row;
-            self.rename_editor = Some((key, cur_title));
+        if let Some((row, card)) = menu_row {
+            self.open_menu(row, card, false);
         }
         focus_tint
-    }
-
-fn rich_3d_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        let (rect, resp) = ui.allocate_exact_size(vec2(18., 18.), Sense::click());
-        let p = ui.painter();
-        p.rect_filled(
-            rect.translate(vec2(0., 1.5)),
-            5.0,
-            Color32::from_rgba_unmultiplied(0, 0, 0, 140),
-        );
-        p.rect_filled(
-            rect,
-            5.0,
-            if *checked {
-                Color32::from_rgb(26, 70, 96)
-            } else if resp.hovered() {
-                Color32::from_rgb(24, 30, 48)
-            } else {
-                Color32::from_rgb(13, 17, 29)
-            },
-        );
-        p.rect_stroke(
-            rect,
-            5.0,
-            egui::Stroke::new(
-                1.2_f32,
-                if *checked {
-                    ACCENT_CYAN
-                } else if resp.hovered() {
-                    Color32::from_rgba_unmultiplied(130, 180, 255, 160)
-                } else {
-                    Color32::from_rgba_unmultiplied(100, 130, 180, 75)
-                },
-            ),
-            egui::StrokeKind::Inside,
-        );
-        if *checked {
-            let c = rect.center();
-            let ck = egui::Stroke::new(1.8_f32, Color32::WHITE);
-            p.line_segment([c + vec2(-4.5, 0.), c + vec2(-1.0, 3.5)], ck);
-            p.line_segment([c + vec2(-1.0, 3.5), c + vec2(4.5, -3.5)], ck);
-        }
-        let lbl_resp = ui.add(
-            egui::Label::new(egui::RichText::new(label).size(13.0).color(INK))
-                .sense(Sense::click()),
-        );
-        if resp.clicked() || lbl_resp.clicked() {
-            *checked = !*checked;
-            changed = true;
-        }
-    });
-    changed
-}
-
-    fn show_scan_modal(&mut self, ctx: &egui::Context) {
-        if !self.scan_modal_open {
-            return;
-        }
-        let mut close = false;
-        let screen = ctx.screen_rect();
-        egui::Area::new(egui::Id::new("swivl_scan_scrim"))
-            .order(egui::Order::Middle)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let (rect, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                ui.painter().rect_filled(
-                    rect,
-                    0.0,
-                    Color32::from_rgba_unmultiplied(4, 7, 14, 185),
-                );
-                if resp.clicked() {
-                    close = true;
-                }
-            });
-
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            close = true;
-        }
-
-        egui::Area::new(egui::Id::new("swivl_scan_card"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(Color32::from_rgb(16, 20, 34))
-                    .stroke(egui::Stroke::new(
-                        1.2_f32,
-                        Color32::from_rgba_unmultiplied(
-                            ACCENT_CYAN.r(),
-                            ACCENT_CYAN.g(),
-                            ACCENT_CYAN.b(),
-                            120,
-                        ),
-                    ))
-                    .corner_radius(egui::CornerRadius::same(16))
-                    .shadow(egui::epaint::Shadow {
-                        offset: [0, 14],
-                        blur: 36,
-                        spread: 4,
-                        color: Color32::from_rgba_unmultiplied(0, 0, 0, 205),
-                    })
-                    .inner_margin(egui::Margin::symmetric(24, 20))
-                    .show(ui, |ui| {
-                        ui.set_width(360.0);
-                        ui.label(
-                            egui::RichText::new("SCAN & RESET")
-                                .size(16.0)
-                                .strong()
-                                .color(Color32::WHITE),
-                        );
-                        ui.label(
-                            egui::RichText::new("Choose startup scan behavior and indexed sources")
-                                .size(11.5)
-                                .color(INK_FAINT),
-                        );
-                        ui.add_space(10.0);
-                        if Self::rich_3d_checkbox(
-                            ui,
-                            &mut self.config.auto_scan,
-                            "Auto-scan on startup",
-                        ) {
-                            save_config(&self.config);
-                        }
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new("INCLUDE SOURCES")
-                                .size(10.5)
-                                .strong()
-                                .color(ACCENT_CYAN),
-                        );
-                        ui.add_space(4.0);
-                        let mut src_changed = false;
-                        src_changed |= Self::rich_3d_checkbox(
-                            ui,
-                            &mut self.config.scan_sources.taskbar,
-                            "Taskbar",
-                        );
-                        src_changed |= Self::rich_3d_checkbox(
-                            ui,
-                            &mut self.config.scan_sources.pinned_start,
-                            "Pinned Start Menu",
-                        );
-                        src_changed |= Self::rich_3d_checkbox(
-                            ui,
-                            &mut self.config.scan_sources.desktop,
-                            "Desktop",
-                        );
-                        src_changed |= Self::rich_3d_checkbox(
-                            ui,
-                            &mut self.config.scan_sources.start_menu,
-                            "Start Menu",
-                        );
-                        src_changed |= Self::rich_3d_checkbox(
-                            ui,
-                            &mut self.config.scan_sources.winx_cpl,
-                            "Win+X & Control Panel",
-                        );
-                        src_changed |=
-                            Self::rich_3d_checkbox(ui, &mut self.config.scan_sources.path, "PATH");
-                        if src_changed {
-                            save_config(&self.config);
-                        }
-                        ui.add_space(14.0);
-                        ui.horizontal(|ui| {
-                            let (ref_rect, _) =
-                                ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
-                            if controls::icon_button_at(ui, ref_rect, Icon::Scan, 1.) {
-                                self.available.retain(|e| match e.source.as_str() {
-                                    "Taskbar" => self.config.scan_sources.taskbar,
-                                    "Pinned Start Menu" => self.config.scan_sources.pinned_start,
-                                    "Desktop" | "Public Desktop" => self.config.scan_sources.desktop,
-                                    "Start Menu" => self.config.scan_sources.start_menu,
-                                    "Win+X" | "Control Panel" => self.config.scan_sources.winx_cpl,
-                                    "PATH" => self.config.scan_sources.path,
-                                    _ => true,
-                                });
-                                self.refilter();
-                                if self.index_rx.is_none() {
-                                    self.index_rx = Some(start_index(&self.config));
-                                }
-                                close = true;
-                            }
-                            ui.add_space(8.0);
-                            let (rst_rect, _) =
-                                ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
-                            if controls::icon_button_at(ui, rst_rect, Icon::Reset, 1.) {
-                                self.reset_all();
-                                close = true;
-                            }
-                            ui.add_space(8.0);
-                            let (cls_rect, _) =
-                                ui.allocate_exact_size(vec2(36., 36.), Sense::hover());
-                            if controls::icon_button_at(ui, cls_rect, Icon::Dismiss, 1.) {
-                                close = true;
-                            }
-                        });
-                    });
-            });
-        if close {
-            self.scan_modal_open = false;
-        }
     }
 
     fn show_editors(&mut self, ctx: &egui::Context) {
@@ -1956,8 +2073,7 @@ fn rich_3d_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool 
                 .order(egui::Order::Middle)
                 .fixed_pos(screen.min)
                 .show(ctx, |ui| {
-                    let (rect, resp) =
-                        ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
                     ui.painter().rect_filled(
                         rect,
                         0.0,
@@ -1978,13 +2094,13 @@ fn rich_3d_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool 
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .show(ctx, |ui| {
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(16, 20, 34))
+                        .fill(rgb(16, 20, 34))
                         .stroke(egui::Stroke::new(
                             1.2_f32,
                             Color32::from_rgba_unmultiplied(
-                                ACCENT_CYAN.r(),
-                                ACCENT_CYAN.g(),
-                                ACCENT_CYAN.b(),
+                                accent_cyan().r(),
+                                accent_cyan().g(),
+                                accent_cyan().b(),
                                 120,
                             ),
                         ))
@@ -2025,11 +2141,11 @@ fn rich_3d_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool 
                                     egui::RichText::new(label)
                                         .size(10.5)
                                         .strong()
-                                        .color(ACCENT_CYAN),
+                                        .color(accent_cyan()),
                                 );
                                 ui.add_space(3.0);
                                 egui::Frame::new()
-                                    .fill(Color32::from_rgb(10, 13, 23))
+                                    .fill(rgb(10, 13, 23))
                                     .stroke(egui::Stroke::new(
                                         1.0_f32,
                                         Color32::from_rgba_unmultiplied(110, 150, 220, 80),
@@ -2128,7 +2244,7 @@ fn rich_3d_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool 
                 ctx,
                 "Launch aliases",
                 &format!("Extra names that find {name}. Separate with commas."),
-                ACCENT_CYAN,
+                accent_cyan(),
                 &mut text,
             ) {
                 Some(true) => {
@@ -2155,7 +2271,7 @@ fn rich_3d_checkbox(ui: &mut egui::Ui, checked: &mut bool, label: &str) -> bool 
                 ctx,
                 "Name this window",
                 "A label of your own. Leave it empty to restore the real title.",
-                ACCENT_VIOLET,
+                accent_violet(),
                 &mut text,
             ) {
                 Some(true) => {
@@ -2221,7 +2337,7 @@ fn edit_modal(
                     ui.label(egui::RichText::new(blurb).font(font(12.5)).color(INK_DIM));
                     ui.add_space(14.);
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(5, 7, 13))
+                        .fill(rgb(5, 7, 13))
                         .stroke(egui::Stroke::new(1.0_f32, fade(accent, 0.55)))
                         .corner_radius(11)
                         .inner_margin(egui::Margin::symmetric(12, 9))
@@ -2262,13 +2378,13 @@ fn paint_desktop_tile(ui: &mut Ui, d: &VirtualDesktopInfo) {
     let width = 44. + name.size().x + 8. + count.size().x + 12.;
     let (rect, _) = ui.allocate_exact_size(vec2(width, 34.), Sense::hover());
     let rect = rect.shrink2(vec2(0., 2.));
-    let accent = if d.is_current { ACCENT_CYAN } else { INK_FAINT };
+    let accent = if d.is_current {
+        accent_cyan()
+    } else {
+        INK_FAINT
+    };
     let on = if d.is_current { 1. } else { 0. };
-    let mut slab = Slab::new(
-        rect,
-        10.,
-        mix(Color32::from_rgb(20, 26, 41), accent, 0.03 + 0.19 * on),
-    );
+    let mut slab = Slab::new(rect, 10., mix(rgb(20, 26, 41), accent, 0.03 + 0.19 * on));
     slab.rim_top = mix(Color32::from_white_alpha(46), accent, 0.1 + 0.6 * on);
     slab.rim_bottom = fade(accent, 0.12 + 0.38 * on);
     slab.glow = d.is_current.then(|| fade(accent, 0.2));
@@ -2342,8 +2458,14 @@ fn artwork_comes_from_what_an_entry_opens() {
 #[test]
 fn bare_program_paths_become_names() {
     assert_eq!(tidy_title("C:\\WINDOWS\\System32\\cmd.exe"), "Cmd");
-    assert_eq!(tidy_title("Administrator: C:\\Windows\\system32\\cmd.exe"), "Administrator: Cmd");
-    assert_eq!(tidy_title("C:\\prj\\start - File Explorer"), "C:\\prj\\start - File Explorer");
+    assert_eq!(
+        tidy_title("Administrator: C:\\Windows\\system32\\cmd.exe"),
+        "Administrator: Cmd"
+    );
+    assert_eq!(
+        tidy_title("C:\\prj\\start - File Explorer"),
+        "C:\\prj\\start - File Explorer"
+    );
     assert_eq!(tidy_title("notes.exe"), "notes.exe");
     assert_eq!(tidy_title("Swivl — Claude"), "Swivl — Claude");
 }
