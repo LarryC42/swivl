@@ -16,7 +16,7 @@ Built in Rust with [egui](https://github.com/emilk/egui), it runs on Windows 10 
 - **Nine layouts, twelve colour schemes.** Show your apps and windows as a swinging deck, a glass drum, a globe, a film loop or a stadium, in the colours you like.
 - **Real icons and real descriptions.** Icons are extracted at full resolution and cached. Descriptions come from the program's own version information.
 
-![Search results for "terminal", including Windows apps](docs/screenshots/search.png)
+![Search results for "wind": apps, Control Panel items, folders and commands](docs/screenshots/search.png)
 
 ![Open windows, ready to switch to](docs/screenshots/windows.png)
 
