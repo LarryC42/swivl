@@ -4,6 +4,7 @@ mod app;
 mod cache;
 mod indexer;
 mod model;
+mod share;
 mod ui;
 mod windows_os;
 
@@ -24,6 +25,7 @@ fn main() -> eframe::Result<()> {
     env_logger::init();
     install_crash_log();
     if windows_os::tray::summon_existing() {
+        share::pass_on();
         return Ok(());
     }
     let cfg = cache::storage::load_config();

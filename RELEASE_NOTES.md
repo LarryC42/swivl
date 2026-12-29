@@ -7,6 +7,7 @@
 - **Backdrops.** Choose what drifts behind the stage: dust, snow, leaves, cinders, blossoms and more, or nothing at all.
 - **Settings drawer (`Ctrl` + `,` or the menu button in the header).** Layout, Backdrop, Library and General tabs in one place.
 - **Menu around a card (`F4` or right click).** The actions for the selected app or window, fanned out around it.
+- **Send to… (`Ctrl` + `S`).** Send an app's icon or details, the list of apps or the open windows to another program. Lists of programs sent to Swivl are shown so you can add them, and can be sent on or back.
 - **Endless lists.** No layout has an end: the last item is followed by the first, with arrow keys and the mouse wheel alike.
 - **Click to select, click again to open.** A click selects a card; clicking the selected card opens it.
 

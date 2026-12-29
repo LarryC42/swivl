@@ -31,9 +31,16 @@ pub fn summon_existing() -> bool {
             return false;
         }
         let _ = AllowSetForegroundWindow(ASFW_ANY);
+        summon();
+        true
+    }
+}
+
+/// Ask the running Swivl, which may be this one, to come forward.
+pub fn summon() {
+    unsafe {
         let message = RegisterWindowMessageW(INSTANCE);
         let _ = PostMessageW(Some(HWND_BROADCAST), message, WPARAM(0), LPARAM(0));
-        true
     }
 }
 

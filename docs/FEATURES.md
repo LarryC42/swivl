@@ -20,6 +20,8 @@
   - **Suggestions**: Swivl spots likely clutter (uninstallers, readmes, licenses, help files, website links, and command-line tools found on PATH or under the Windows folder such as `xcopy`, `robocopy`, `git`, `pip` or the Windows system services) and marks the eye button with a gold dot. Nothing is hidden automatically. In the Hidden view a banner offers **Review** (`Ctrl+R`), **Hide all** (`Ctrl+Enter`) and **Keep all**. In review, `Enter` hides one, `Ctrl+K` keeps one, `Ctrl+Enter` hides all that remain, `Esc` goes back. Kept or restored apps are never suggested again.
 - **Windows (Store / MSIX) Apps**: Packaged apps have no shortcut files, so they are read from the shell's Applications folder (Settings, Calculator, Terminal, …) and launched through it.
 - **App Execution Aliases**: Stubs such as `wt`, `winget` or `python` in `WindowsApps` take their description and artwork from the packaged app they start (`wt` shows as Windows Terminal).
+- **Send to… (`Ctrl+S`)**: Sends the selected app's icon or details, all apps, or the open windows to another program that takes that format. Also in the menu around a card and in Settings → Library.
+- **Receiving**: A table or text from another program that names programs by full local path opens in the same view as a folder's finds; nothing is added until chosen, and network paths are ignored. **Send back** returns it unchanged. Works while Swivl hides in the tray, and through `--handoff <id>`.
 - **Refresh (`F5`)**: Rescans apps on a background thread; the current list stays usable and the footer shows "Refreshing apps…" until the new list swaps in.
 
 ## 2. Available (Run) View

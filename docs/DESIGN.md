@@ -57,6 +57,7 @@ Fourteen choices from Still to Golden Dust: snow, leaves, cinders, blossoms, aur
 - `Ctrl+D` / `Alt+1..9`: Switch virtual desktops (in Running view).
 - `Del` / `Ctrl+W`: Close selected running application.
 - `Ctrl+P` / `Ctrl+F`: Pin/Favorite selected available item.
+- `Ctrl+S`: Send to… another program, or send back.
 - `Esc`: Clear search query, or hide/dismiss Swivl if query is empty.
 - **Shutdown Hotkey** (labeled on both views): Opens the Power/Shutdown modal/drawer.
 

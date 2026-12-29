@@ -150,6 +150,17 @@ impl IconCache {
     }
 }
 
+/// The artwork of a file as a PNG, as large as it has it. For a worker thread.
+pub fn picture_png(path: &Path) -> Option<Vec<u8>> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let picture = extract_icon(path, 0)?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
 /// Resample in premultiplied space so transparent edges never fringe dark.
 fn render(src: &RgbaImage, scale: f32) -> Rendered {
     let mut pre = src.clone();

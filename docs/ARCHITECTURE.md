@@ -12,6 +12,7 @@
 src/
 ├── main.rs                 # Entry point, eframe setup, global hotkey registration
 ├── app.rs                  # SwivlApp state, Tab view switching, keyboard routing
+├── share.rs                # Send to…, receiving and Send back (kit-handoff), all file work on threads
 ├── ui/
 │   ├── mod.rs
 │   ├── available_view.rs   # Virtualized Available (Run) card list

@@ -66,6 +66,7 @@ Everything is reachable without the mouse.
 | `F4` or right click | Open the menu around the selected card |
 | `Ctrl` + `,` | Open or close Settings |
 | `Ctrl` + `O` | Add programs from a folder |
+| `Ctrl` + `S` | Send to… another program, or send back |
 | `F2` | Set launch aliases or rename a window |
 | `F5` | Scan & Reset options (Apps) or refresh open windows (Running) |
 | `F12` | Power menu |
@@ -75,6 +76,17 @@ Everything is reachable without the mouse.
 ## Add programs from a folder
 
 Drop a folder on Swivl, press `Ctrl` + `O`, or use **Add from a folder…** under Settings → Library. Swivl lists the programs and scripts in that folder that are not in your apps yet, each marked **GUI** or **CONSOLE**, in whichever layout you use. `Enter` adds the selected one, `Ctrl` + `Enter` adds them all, and anything added drops off the list. `Esc` goes back to your apps.
+
+## Send to… and Send back
+
+Press `Ctrl` + `S`, choose **Send** in the menu around a card (`F4` or right click), or use **Send to…** under Settings → Library. Pick what to send with `Tab` and the program with the arrow keys, then press `Enter`:
+
+- the selected app's **icon** (PNG) or **details** (text)
+- **all apps**, without the hidden ones, as a table (CSV) or text
+- all **open windows**, from the Windows view (CSV)
+- what another program sent last, on to a further program
+
+When another program sends Swivl a table or text that names programs by their full paths, Swivl comes forward and lists those that exist here and are not in your apps yet. Nothing is added or started until you choose it. **Send back** beside the list, or `Ctrl` + `Enter` in the Send to… window, returns the list to the program it came from. The last thing received can be sent on or back until Swivl exits.
 
 ## Hidden apps
 

@@ -7,6 +7,7 @@ use crate::model::{
     looks_like_clutter, sort_available_entries, ActiveView, AppEntry, ItemKind, Layout,
     RunningEntry, UserConfig, VirtualDesktopInfo,
 };
+use crate::share::{Offer, Received, Sharing};
 use crate::ui::about_modal::AboutModalState;
 use crate::ui::card::{show_card, show_plate, CardModel, Chip};
 use crate::ui::controls::{self, tip, Icon};
@@ -127,6 +128,8 @@ pub struct SwivlApp {
     folder: Option<FolderFinds>,
     /// The folder chooser, while it is open on its own thread.
     folder_pick: Option<Receiver<Option<PathBuf>>>,
+    /// What goes to other programs and comes from them.
+    sharing: Sharing,
 }
 
 /// Programs in a folder that Swivl does not list yet.
@@ -137,6 +140,8 @@ struct FolderFinds {
     filtered: Vec<usize>,
     /// The scan, which hands over each find as it turns up, until it ends.
     rx: Option<Receiver<AppEntry>>,
+    /// The program that sent the list, when it is not a folder.
+    from: Option<Received>,
 }
 
 impl SwivlApp {
@@ -202,7 +207,10 @@ impl SwivlApp {
             ambient: [80., 150., 255.],
             folder: None,
             folder_pick: None,
+            sharing: Sharing::default(),
         };
+        app.sharing
+            .listen(&cc.egui_ctx, crate::windows_os::tray::summon);
         app.refilter();
         app.refresh_running();
         app
@@ -283,20 +291,21 @@ impl SwivlApp {
             (
                 Target::Window(w.hwnd),
                 w.exe_path.clone(),
-                vec![Icon::Switch, Icon::Edit, Icon::Dismiss],
+                vec![Icon::Switch, Icon::Edit, Icon::Send, Icon::Dismiss],
             )
         } else {
             let Some(item) = self.selected_app() else {
                 return;
             };
             let actions = match self.view {
-                ActiveView::Hidden => vec![Icon::Unhide, Icon::Alias],
+                ActiveView::Hidden => vec![Icon::Unhide, Icon::Alias, Icon::Send],
                 ActiveView::Suggested => vec![Icon::Hide, Icon::Keep],
                 _ => vec![
                     Icon::Open,
                     if item.pinned { Icon::Unpin } else { Icon::Pin },
                     Icon::EditItem,
                     Icon::Alias,
+                    Icon::Send,
                     Icon::Hide,
                     Icon::Remove,
                 ],
@@ -372,6 +381,7 @@ impl SwivlApp {
             Icon::Hide => self.set_hidden(id, true),
             Icon::Unhide => self.set_hidden(id, false),
             Icon::Keep => self.keep_suggested(id),
+            Icon::Send => self.open_share(),
             Icon::Remove => self.remove_app(id, row, false),
             _ => {}
         }
@@ -402,6 +412,7 @@ impl SwivlApp {
                 self.rename_editor = Some((format!("hwnd:{hwnd}"), title));
             }
             Icon::Dismiss => self.close_running(hwnd, row, false),
+            Icon::Send => self.open_share(),
             _ => {}
         }
     }
@@ -763,8 +774,9 @@ impl SwivlApp {
         if self.alias_editor.is_some()
             || self.rename_editor.is_some()
             || self.item_editor.is_some()
-            // The menu around a card reads its own keys.
+            // The menu around a card reads its own keys, and so does the picker.
             || self.radial.is_some()
+            || self.sharing.picker.is_some()
         {
             return;
         }
@@ -801,6 +813,10 @@ impl SwivlApp {
             return;
         }
 
+        if consume(ctx, egui::Modifiers::CTRL, Key::S) {
+            self.open_share();
+            return;
+        }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.launch_error = None;
             // First Escape clears the search; with nothing to clear, Swivl steps
@@ -1396,6 +1412,9 @@ impl eframe::App for SwivlApp {
                 }
             }
         }
+        if let Some(item) = self.sharing.poll() {
+            self.open_received(item, ctx);
+        }
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         if !dropped.is_empty() {
             let mut added = false;
@@ -1471,7 +1490,8 @@ impl eframe::App for SwivlApp {
                 self.show_search(ui);
                 ui.add_space(6.);
 
-                if let Some(message) = &self.launch_error {
+                let note = self.launch_error.as_deref().map(|m| (m, true));
+                if let Some((message, failed)) = note.or_else(|| self.sharing.note(ctx)) {
                     let (rect, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::hover());
                     ui.painter().text(
@@ -1479,7 +1499,7 @@ impl eframe::App for SwivlApp {
                         Align2::LEFT_CENTER,
                         message,
                         font(13.),
-                        ACCENT_RED,
+                        if failed { ACCENT_RED } else { ACCENT_GREEN },
                     );
                 }
                 let empty = match self.view {
@@ -1557,6 +1577,9 @@ impl eframe::App for SwivlApp {
         if asked.add_folder {
             self.pick_folder(ctx);
         }
+        if asked.share {
+            self.open_share();
+        }
         if asked.rescan {
             self.rescan();
         }
@@ -1574,6 +1597,7 @@ impl eframe::App for SwivlApp {
         }
 
         self.show_editors(ctx);
+        self.sharing.show(ctx);
         self.about_modal.show(
             ctx,
             self.available.len(),
@@ -1818,6 +1842,7 @@ impl SwivlApp {
                 (&["Ctrl", "P"], "Pin"),
                 (&["Ctrl", "E"], "Edit"),
                 (&["Ctrl", "H"], "Hide"),
+                (&["Ctrl", "S"], "Send"),
                 (&["Ctrl", "Del"], "Delete"),
                 (&["F5"], "Scan"),
                 (&["F12"], "Power"),
@@ -1831,6 +1856,7 @@ impl SwivlApp {
                 (&["↑", "↓"], "Navigate"),
                 (&["Enter"], "Add"),
                 (&["Ctrl", "Enter"], "Add all"),
+                (&["Ctrl", "S"], "Send"),
                 (&["Esc"], "Back to apps"),
             ],
             ActiveView::Suggested => &[
@@ -1846,6 +1872,7 @@ impl SwivlApp {
                 (&["Tab"], "Apps"),
                 (&["Ctrl", "Del"], "Close"),
                 (&["F2"], "Rename"),
+                (&["Ctrl", "S"], "Send"),
                 (&["F5"], "Refresh"),
                 (&["F12"], "Power"),
             ],
@@ -1896,12 +1923,16 @@ impl SwivlApp {
         paint_3d_spinner(ui.painter(), center, 30., time * 0.35);
         let looking = self.folder.as_ref().is_some_and(|f| f.rx.is_some());
         let (title, hint) = if self.view == ActiveView::Folder && looking {
-            ("Looking through the folder…".to_string(), "")
+            ("Looking for programs…".to_string(), "")
         } else if self.query.is_empty() && self.view == ActiveView::Folder {
-            (
-                "Everything here is already in Swivl".to_string(),
-                "returns to your apps",
-            )
+            // A list from elsewhere may name programs this computer does not have.
+            let sent = self.folder.as_ref().is_some_and(|f| f.from.is_some());
+            let title = if sent {
+                "Every program sent is already in Swivl, or not on this computer"
+            } else {
+                "Everything here is already in Swivl"
+            };
+            (title.to_string(), "returns to your apps")
         } else if self.query.is_empty() && self.view == ActiveView::Hidden {
             ("Nothing is hidden".to_string(), "returns to your apps")
         } else if self.query.is_empty() {
@@ -2123,7 +2154,10 @@ impl SwivlApp {
         );
         let sub = format!(
             "{}  ·  {}{}",
-            folder.path.display(),
+            match &folder.from {
+                Some(item) => format!("Sent by {}", item.from),
+                None => folder.path.display().to_string(),
+            },
             kinds.join(", "),
             if folder.rx.is_some() {
                 "  ·  still looking…"
@@ -2131,7 +2165,9 @@ impl SwivlApp {
                 ""
             },
         );
-        let buttons = 130.;
+        let back = folder.from.as_ref().and_then(|item| item.origin.as_ref());
+        let back = back.map(|origin| origin.sender_name());
+        let buttons = if back.is_some() { 250. } else { 130. };
         let title = line(
             ui,
             &title,
@@ -2159,6 +2195,13 @@ impl SwivlApp {
         if all.clicked() {
             self.add_from_folder(None);
             return true;
+        }
+        if let Some(sender) = back {
+            let back = controls::glass_button(&mut row, "Send back", 104., accent_cyan());
+            tip(&back, &format!("Return the list to {sender}"), "Ctrl+S");
+            if back.clicked() {
+                self.sharing.send_back(ui.ctx());
+            }
         }
         false
     }
@@ -2198,10 +2241,86 @@ impl SwivlApp {
             items: Vec::new(),
             filtered: Vec::new(),
             rx: Some(rx),
+            from: None,
         });
         self.query.clear();
         self.settings.open = false;
         self.switch_view(ActiveView::Folder);
+    }
+
+    /// Show the programs of a list another program sent. Those Swivl has already are left out,
+    /// and nothing is added until it is chosen.
+    fn open_received(&mut self, item: Received, ctx: &egui::Context) {
+        if item.paths.is_empty() {
+            return;
+        }
+        let mut known: std::collections::HashSet<String> =
+            self.available.iter().map(|e| e.id.clone()).collect();
+        let (tx, rx) = mpsc::channel();
+        let (config, paths, ctx) = (self.config.clone(), item.paths.clone(), ctx.clone());
+        thread::spawn(move || {
+            for path in paths {
+                let found = crate::indexer::entry_from_path(&path, "Custom", &config);
+                if let Some(entry) = found.filter(|e| known.insert(e.id.clone())) {
+                    let _ = tx.send(entry);
+                    ctx.request_repaint();
+                }
+            }
+            drop(tx);
+            ctx.request_repaint();
+        });
+        self.folder = Some(FolderFinds {
+            path: PathBuf::from(&item.title),
+            items: Vec::new(),
+            filtered: Vec::new(),
+            rx: Some(rx),
+            from: Some(item),
+        });
+        self.query.clear();
+        self.settings.open = false;
+        self.about_modal.open = false;
+        self.power_modal.open = false;
+        self.switch_view(ActiveView::Folder);
+    }
+
+    /// Send to…: what the view shows, the selected card first.
+    fn open_share(&mut self) {
+        let mut offers = Vec::new();
+        let received = self.sharing.received.as_ref().map(Offer::received);
+        let apps = self
+            .available
+            .iter()
+            .filter(|a| !self.hidden_ids.contains(&a.id));
+        match self.view {
+            ActiveView::Running => {
+                if let Some(&i) = self.filtered_running.get(self.selected_idx) {
+                    let w = &self.running[i];
+                    if let Some(exe) = &w.exe_path {
+                        offers.push(Offer::icon(&w.app_name, exe.clone()));
+                    }
+                }
+                if !self.running.is_empty() {
+                    offers.push(Offer::windows(self.running.iter()));
+                }
+                offers.extend(received);
+            }
+            ActiveView::Folder => {
+                offers.extend(received);
+                offers.extend(Offer::apps(apps));
+            }
+            _ => {
+                if let Some(app) = self.selected_app() {
+                    offers.push(Offer::icon(&app.name, icon_source(app)));
+                    offers.push(Offer::app(app));
+                }
+                if !self.available.is_empty() {
+                    offers.extend(Offer::apps(apps));
+                }
+                offers.extend(received);
+            }
+        }
+        self.settings.open = false;
+        self.sharing.open(offers);
     }
 
     fn close_folder(&mut self) {

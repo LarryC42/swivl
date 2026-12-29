@@ -28,6 +28,8 @@ pub struct SettingsOut {
     pub rescan: bool,
     /// Choose a folder and list its programs that are not in Swivl.
     pub add_folder: bool,
+    /// Open the picker that sends the list of apps to another program.
+    pub share: bool,
     pub reset: bool,
     pub hidden: bool,
     pub power: bool,
@@ -311,6 +313,20 @@ impl Settings {
             "Ctrl+O",
         );
         out.add_folder = folder.clicked();
+        ui.add_space(8.);
+        let share = glass_icon_button(
+            ui,
+            Some(Icon::Send),
+            "Send to…",
+            ui.available_width(),
+            accent_cyan(),
+        );
+        tip(
+            &share,
+            "Send the apps, or what another program sent, to a program",
+            "Ctrl+S",
+        );
+        out.share = share.clicked();
         ui.add_space(10.);
         note(
             ui,
@@ -639,6 +655,7 @@ fn general_tab(ui: &mut Ui, config: &mut UserConfig, out: &mut SettingsOut) {
     for (keys, words) in [
         (&["Right click"][..], "or F4 opens the menu around a card"),
         (&["Ctrl", ","][..], "opens and closes these settings"),
+        (&["Ctrl", "S"][..], "sends an app or the list to a program"),
         (
             &["Ctrl", "Shift", "H"][..],
             "shows the apps you have hidden",

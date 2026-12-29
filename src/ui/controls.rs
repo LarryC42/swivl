@@ -65,12 +65,15 @@ pub enum Icon {
     Hidden,
     /// Keep a suggested app visible.
     Keep,
+    /// Hand something to another program.
+    Send,
 }
 
 impl Icon {
     /// Label, shortcut and accent colour.
     pub fn details(self) -> (&'static str, &'static str, Color32) {
         match self {
+            Self::Send => ("Send to…", "Ctrl+S", accent_cyan()),
             Self::Menu => ("Settings", "Ctrl+,", accent_cyan()),
             Self::Shut => ("Close", "Esc", INK_DIM),
             Self::Open => ("Open", "Enter", accent_cyan()),
@@ -113,6 +116,7 @@ impl Icon {
             Self::Remove => "Take it off Swivl's list",
             Self::Edit => "Give this window your own label",
             Self::Dismiss => "Ask this window to close",
+            Self::Send => "Hand it or its icon to another program",
             _ => "",
         }
     }
@@ -143,6 +147,15 @@ impl Icon {
                 line(vec2(-8., 0.), vec2(8., 0.));
                 line(vec2(2., -6.), vec2(8., 0.));
                 line(vec2(2., 6.), vec2(8., 0.));
+            }
+            Self::Send => {
+                // An arrow leaving a tray.
+                line(vec2(0., 4.), vec2(0., -8.));
+                line(vec2(-4.5, -3.5), vec2(0., -8.));
+                line(vec2(4.5, -3.5), vec2(0., -8.));
+                line(vec2(-8., 1.), vec2(-8., 8.));
+                line(vec2(-8., 8.), vec2(8., 8.));
+                line(vec2(8., 8.), vec2(8., 1.));
             }
             Self::Apps => {
                 for x in [-5., 5.] {

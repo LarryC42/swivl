@@ -1759,6 +1759,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kit-handoff"
+version = "0.1.0"
+source = "git+https://github.com/LarryC42/kit#c70d4e87eb9f1896ef9b9961b044d0082087e3b9"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3034,6 +3043,7 @@ dependencies = [
  "env_logger",
  "fuzzy-matcher",
  "image",
+ "kit-handoff",
  "log",
  "raw-window-handle",
  "serde",

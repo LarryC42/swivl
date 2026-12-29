@@ -15,7 +15,10 @@ walkdir = "2"
 fuzzy-matcher = "0.3"
 log = "0.4"
 env_logger = "0.11"
-image = { version = "0.25", default-features = false, features = ["ico"] }
+image = { version = "0.25", default-features = false, features = ["ico", "png"] }
+# Sending to and receiving from the other programs. Only the part without a window: the kit's own
+# picker needs a newer egui.
+kit-handoff = { git = "https://github.com/LarryC42/kit" }
 
 [build-dependencies]
 winresource = "0.1"

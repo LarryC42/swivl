@@ -456,6 +456,7 @@ fn short_label(icon: Icon) -> &'static str {
         Icon::Remove => "Delete",
         Icon::Edit => "Rename",
         Icon::Dismiss => "Close",
+        Icon::Send => "Send",
         other => other.details().0,
     }
 }
